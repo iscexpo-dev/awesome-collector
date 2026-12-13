@@ -1,5 +1,6 @@
 import asyncio
 import random
+import threading
 import time
 
 
@@ -26,6 +27,10 @@ class GitHubClient:
 
         self._request_timestamps: list[float] = []
         self._last_request_time: float = 0.0
+        # Guards counters/timestamps/rate-limit fields so one client can be
+        # shared by bounded parallel fetch workers. Never held during
+        # network I/O or sleeps.
+        self._state_lock = threading.Lock()
         self.request_count = 0
         self.retry_count = 0
         self.last_rate_limit_remaining: int | None = None
@@ -54,16 +59,21 @@ class GitHubClient:
         self._httpx = httpx
 
     def _wait_if_needed(self) -> None:
-        self._prune_timestamps()
-        if len(self._request_timestamps) < self.requests_per_hour:
-            self._request_timestamps.append(time.monotonic())
-            return
-        oldest = self._request_timestamps[0]
-        wait_time = 3600 - (time.monotonic() - oldest) + 0.1
+        with self._state_lock:
+            self._prune_timestamps()
+            if len(self._request_timestamps) < self.requests_per_hour:
+                self._request_timestamps.append(time.monotonic())
+                return
+            oldest = self._request_timestamps[0]
+            wait_time = 3600 - (time.monotonic() - oldest) + 0.1
         if wait_time > 0:
             time.sleep(min(wait_time, self.max_backoff_seconds))
-            self._prune_timestamps()
-        self._request_timestamps.append(time.monotonic())
+            with self._state_lock:
+                self._prune_timestamps()
+                self._request_timestamps.append(time.monotonic())
+                return
+        with self._state_lock:
+            self._request_timestamps.append(time.monotonic())
 
     def _prune_timestamps(self) -> None:
         cutoff = time.monotonic() - 3600
@@ -80,7 +90,8 @@ class GitHubClient:
         response = None
         for attempt in range(3):
             self._wait_if_needed()
-            self.request_count += 1
+            with self._state_lock:
+                self.request_count += 1
             response = self._client.request(
                 method, path, follow_redirects=False, **kwargs
             )
@@ -91,12 +102,16 @@ class GitHubClient:
             remaining = response.headers.get("X-RateLimit-Remaining")
             if remaining is not None:
                 try:
-                    self.last_rate_limit_remaining = int(remaining)
+                    parsed_remaining = int(remaining)
                 except ValueError:
-                    pass
+                    parsed_remaining = None
+                if parsed_remaining is not None:
+                    with self._state_lock:
+                        self.last_rate_limit_remaining = parsed_remaining
             reset = response.headers.get("X-RateLimit-Reset")
             if reset is not None:
-                self.last_rate_limit_reset = reset
+                with self._state_lock:
+                    self.last_rate_limit_reset = reset
             retryable = response.status_code in {429, 500, 502, 503, 504}
             rate_limited = (
                 response.status_code == 403
@@ -109,7 +124,8 @@ class GitHubClient:
                 return response
             if attempt == 2:
                 break
-            self.retry_count += 1
+            with self._state_lock:
+                self.retry_count += 1
             retry_after = response.headers.get("Retry-After")
             delay = min(2 ** attempt + random.uniform(0, 0.5), self.max_backoff_seconds)
             if response.headers.get("X-RateLimit-Remaining") == "0":

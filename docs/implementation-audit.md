@@ -106,13 +106,19 @@
   rejected/demoted, with `readme_validated`/`readme_rejected`/
   `readme_unavailable` counters in pipeline stats. An unreadable README
   fails open; configured seeds bypass the gate.
+- Source fetching is bounded-parallel across sources via
+  `MarkdownFetcher.scan_many()` (workers =
+  `min(max_concurrency, 16, source_count)`, default 1 = serial) with a
+  grant/refund allocator enforcing the run byte budget across concurrent
+  scans, serialized cache writes, and a lock-guarded shared GitHub
+  client. The pipeline fetch stage and `awesome sources scan` use it.
 - Remaining known limitations are tracked in `acceptance-criteria.md`:
-  heuristic README validation, sequential fetches, bounded search
-  coverage, and explicit-only alias creation.
+  heuristic README validation, bounded search coverage, and
+  explicit-only alias creation.
 
 ## Final validation record
 
-- `uv run pytest -q`: **352 passed**.
+- `uv run pytest -q`: **355 passed**.
 - `uv run --extra dev ruff check src/intelligence tests/test_intelligence.py src/storage/sqlite.py`:
   passed.
 - `uv run --extra dev mypy src/intelligence src/storage/sqlite.py src/main.py src/github/client.py`:

@@ -265,13 +265,18 @@ class AwesomeIntelligencePipeline:
                     source_limits.max_total_bytes_per_run
                     - int(fetch_stage.get("bytes_fetched") or 0),
                 )
-                for source in self.store.get_awesome_sources_by_ids(source_ids):
-                    if source["id"] in completed_source_ids:
-                        continue
-                    report = fetcher.scan(
-                        source, run_id, remaining_total_bytes=remaining_total_bytes
+                completed_set = set(completed_source_ids)
+                pending_sources = [
+                    source
+                    for source in self.store.get_awesome_sources_by_ids(
+                        source_ids
                     )
-                    remaining_total_bytes -= report["bytes_fetched"]
+                    if source["id"] not in completed_set
+                ]
+
+                def record_fetch(
+                    source: dict[str, Any], report: dict[str, Any]
+                ) -> None:
                     fetch_stage["sources_scanned"] += 1
                     fetch_stage["documents_changed"] += report["files_changed"]
                     fetch_stage["documents_unchanged"] += report["files_unchanged"]
@@ -297,6 +302,13 @@ class AwesomeIntelligencePipeline:
                             "completed_source_ids": completed_source_ids,
                         },
                     )
+
+                fetcher.scan_many(
+                    pending_sources,
+                    run_id,
+                    remaining_total_bytes=remaining_total_bytes,
+                    on_report=record_fetch,
+                )
                 for key in (
                     "sources_scanned",
                     "documents_changed",

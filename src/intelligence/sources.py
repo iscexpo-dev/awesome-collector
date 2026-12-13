@@ -7,6 +7,9 @@ import fnmatch
 import hashlib
 import os
 import re
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,6 +19,10 @@ import httpx
 
 from src.intelligence.markdown import ParsedDocument, parse_document
 from src.storage.sqlite import SqliteStore
+
+#: Hard upper bound for parallel source scanning, regardless of the
+#: configured ``max_concurrency`` value.
+MAX_FETCH_CONCURRENCY = 16
 
 
 @dataclass(frozen=True)
@@ -456,6 +463,9 @@ class MarkdownFetcher:
         self.include_paths = include_paths or [
             "README*.md", "docs/*.md", "lists/*.md"
         ]
+        # Serializes cache writes/eviction when scan_many() runs source
+        # scans concurrently; network fetching stays parallel.
+        self._cache_lock = threading.Lock()
 
     def scan(
         self,
@@ -617,6 +627,116 @@ class MarkdownFetcher:
                 "error": str(exc)[:300],
             }
 
+    def scan_many(
+        self,
+        sources: list[dict[str, Any]],
+        run_id: str,
+        *,
+        force: bool = False,
+        remaining_total_bytes: int | None = None,
+        on_report: Callable[[dict[str, Any], dict[str, Any]], None] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Scan sources with bounded concurrency, preserving input order.
+
+        Effective workers are ``min(max_concurrency, MAX_FETCH_CONCURRENCY,
+        len(sources))``. With one worker this is exactly the legacy serial
+        loop. In parallel mode each scan reserves a byte grant
+        (per-source cap bounded by the remaining run budget) and refunds
+        the unused portion when it finishes, so the run-wide byte budget
+        is never exceeded by concurrent scans; unused budget becomes
+        available to scans that start later. ``on_report`` is invoked from
+        the calling thread as each scan completes (used by the pipeline
+        to checkpoint progress); reports are returned in input order. If
+        a scan or the callback raises, not-yet-started scans are
+        cancelled and the exception propagates.
+        """
+        pending = list(sources)
+        if not pending:
+            return []
+        workers = max(
+            1,
+            min(
+                self.limits.max_concurrency,
+                MAX_FETCH_CONCURRENCY,
+                len(pending),
+            ),
+        )
+        if workers == 1:
+            reports: list[dict[str, Any]] = []
+            remaining = remaining_total_bytes
+            for source in pending:
+                report = self.scan(
+                    source,
+                    run_id,
+                    force=force,
+                    remaining_total_bytes=remaining,
+                )
+                if remaining is not None:
+                    remaining -= report["bytes_fetched"]
+                reports.append(report)
+                if on_report is not None:
+                    on_report(source, report)
+            return reports
+
+        budget_lock = threading.Lock()
+        remaining_value = remaining_total_bytes
+
+        def allocate() -> int:
+            nonlocal remaining_value
+            with budget_lock:
+                if remaining_value is None:
+                    return self.limits.max_total_bytes_per_source
+                grant = min(
+                    self.limits.max_total_bytes_per_source,
+                    max(0, remaining_value),
+                )
+                remaining_value -= grant
+                return grant
+
+        def refund(grant: int, actual: int) -> None:
+            nonlocal remaining_value
+            if remaining_value is None:
+                return
+            with budget_lock:
+                remaining_value += max(0, grant - actual)
+
+        def scan_one(source: dict[str, Any]) -> dict[str, Any]:
+            grant = allocate()
+            try:
+                report = self.scan(
+                    source,
+                    run_id,
+                    force=force,
+                    remaining_total_bytes=grant,
+                )
+            except BaseException:
+                refund(grant, 0)
+                raise
+            refund(grant, int(report["bytes_fetched"]))
+            return report
+
+        executor = ThreadPoolExecutor(
+            max_workers=workers, thread_name_prefix="awesome-fetch"
+        )
+        futures: dict[Any, tuple[int, dict[str, Any]]] = {}
+        try:
+            for index, source in enumerate(pending):
+                futures[executor.submit(scan_one, source)] = (index, source)
+            ordered: list[dict[str, Any] | None] = [None] * len(pending)
+            for future in as_completed(futures):
+                index, source = futures[future]
+                report = future.result()
+                ordered[index] = report
+                if on_report is not None:
+                    on_report(source, report)
+            return [report for report in ordered if report is not None]
+        except BaseException:
+            for future in futures:
+                future.cancel()
+            raise
+        finally:
+            executor.shutdown(wait=True, cancel_futures=True)
+
     def _eligible_path(self, path: str) -> bool:
         normalized = path.replace("\\", "/").casefold()
         parts = normalized.split("/")
@@ -661,6 +781,10 @@ class MarkdownFetcher:
         return found
 
     def _cache_body(self, content_hash: str, content: bytes) -> Path:
+        with self._cache_lock:
+            return self._cache_body_locked(content_hash, content)
+
+    def _cache_body_locked(self, content_hash: str, content: bytes) -> Path:
         self.cache_root.mkdir(parents=True, exist_ok=True)
         target = self.cache_root / f"{content_hash}.md"
         if not target.exists():

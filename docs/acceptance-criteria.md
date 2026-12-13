@@ -36,7 +36,15 @@ called out explicitly rather than hidden by a completion claim.
 ## P2 — Incremental fetch
 
 - [x] Configured Markdown path patterns, per-run/source/file byte limits,
-  response cap, timeout, cache cap, and sequential concurrency are enforced.
+  response cap, timeout, and cache cap are enforced.
+- [x] `MarkdownFetcher.scan_many()` implements bounded cross-source
+  concurrency: workers are `min(max_concurrency, 16, source_count)` (1 is
+  the legacy serial loop), the run byte budget is enforced by a
+  grant/refund allocator across concurrent scans, reports are returned
+  in input order, per-source checkpoint callbacks fire as scans complete,
+  and a raising scan cancels not-yet-started work. The pipeline fetch
+  stage and `awesome sources scan` both use it; cache writes are
+  serialized and the shared GitHub client's counters are lock-guarded.
 - [x] Redirects are disabled and GitHub API scheme/host are checked.
 - [x] Same blob SHA skips fetch; changed content creates a revision; same
   content with changed upstream metadata avoids duplicate revisions.
@@ -128,7 +136,9 @@ called out explicitly rather than hidden by a completion claim.
 - README validation is heuristic: lists that keep their entries in linked
   sub-pages can score below `readme_min_score` and be rejected until a
   later sighting, and an unreadable README fails open on metadata alone.
-- Fetching is sequential; `max_concurrency` is enforced as `1`.
+- Parallel fetching spans sources only (files within a source stay
+  sequential), is capped at 16 workers, and defaults to serial
+  (`max_concurrency: 1`) unless configured higher.
 - Search coverage is bounded by `max_search_pages` and is not exhaustive.
 - Checkpoints are per-stage with in-stage cursors for jobs/fetch/parse;
   discovery and queue stages re-run idempotently when interrupted (they are

@@ -129,8 +129,9 @@ implemented. The verified phase status and remaining gaps are maintained in
 file's target requirements as evidence that every gate has passed.
 
 Known limitations include heuristic README validation of source candidates,
-serial fetching, bounded (not exhaustive) search coverage, and
-explicit-only alias creation.
+bounded (not exhaustive) search coverage, and explicit-only alias creation.
+Fetching is bounded-parallel across sources (`scan_many`, cap 16, default
+serial).
 Resume uses persisted per-stage checkpoints (migration `0002`): completed
 stages are skipped, in-progress stages resume from their checkpointed cursor
 (e.g. already-fetched sources). Legacy parser

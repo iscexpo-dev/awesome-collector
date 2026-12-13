@@ -48,9 +48,22 @@ changelog directories are excluded. The fetcher reads the Git tree and GitHub
 Contents API only. It never dereferences URLs found in a document.
 
 GitHub API requests reject redirects and verify the final scheme and host.
-Responses are capped at 20 MB, and request timeouts are configurable. The
-current fetcher is sequential (`max_concurrency: 1`); it does not create
-parallel requests. Do not configure a higher value expecting parallelism.
+Responses are capped at 20 MB, and request timeouts are configurable.
+Source scanning is bounded-parallel via `MarkdownFetcher.scan_many()`:
+effective workers are `min(max_concurrency, 16, source_count)`, so the
+default `max_concurrency: 1` is exactly the legacy serial loop and raising
+it (up to the hard cap of 16) overlaps the network-bound scans of
+different sources while each source's files stay sequential. The run-wide
+byte budget is enforced with a grant/refund allocator — a scan reserves
+`min(per-source cap, remaining budget)` when it starts and refunds the
+unused portion on completion — so concurrent scans can never exceed
+`max_total_bytes_per_run` in aggregate. Reports are returned in input
+order; the pipeline checkpoints each source as it completes, and on a
+crash not-yet-started scans are cancelled. Cache writes are serialized
+with a fetcher lock (network fetching is not), and the shared GitHub
+client guards its counters/rate-limit state with a lock that is never
+held during I/O or sleeps. Both `awesome sync` and `awesome sources scan`
+use `scan_many()`.
 
 Budgets include maximum sources and files per run/source, bytes per file,
 bytes per source, bytes per run, and total cache bytes. When the cache is full,
@@ -82,7 +95,9 @@ time from `rescan_interval_days`.
   whose README is mostly in linked sub-pages can score below threshold and
   be rejected until a later discovery sighting, and an unavailable README
   deliberately fails open on metadata.
-- The request executor is serial.
+- Parallel fetching is bounded across sources only (files within a source
+  stay sequential), capped at 16 workers, and shares one GitHub client
+  whose hourly request pacing therefore applies to all workers combined.
 
 Coverage reports are observations, not claims that all public Awesome lists
 were discovered.

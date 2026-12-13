@@ -22,6 +22,7 @@ source_discovery:
     max_total_bytes_per_run: 20000000
     max_cache_bytes: 100000000
     request_timeout_seconds: 30
+    # Bounded cross-source fetch workers (1 = serial, hard cap 16).
     max_concurrency: 1
     min_confidence: 0.70
     max_search_pages: 2

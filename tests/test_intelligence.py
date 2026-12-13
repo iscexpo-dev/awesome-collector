@@ -3,6 +3,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
+import threading
 from pathlib import Path
 
 import httpx
@@ -1151,6 +1152,112 @@ def test_source_retry_cap_disables_source_after_repeated_failures(tmp_path):
     assert persisted["failure_count"] == 2
     assert persisted["next_scan_at"] is None
     assert store.get_due_awesome_sources(limit=10) == []
+
+
+class ConcurrentFixtureGithub(FixtureGithub):
+    """Client whose get_repository only unblocks when two calls overlap."""
+
+    def __init__(self):
+        super().__init__()
+        self._inflight_lock = threading.Lock()
+        self._inflight = 0
+        self.max_inflight = 0
+        self._barrier = threading.Barrier(2)
+
+    def get_repository(self, owner, name):
+        with self._inflight_lock:
+            self._inflight += 1
+            self.max_inflight = max(self.max_inflight, self._inflight)
+        try:
+            try:
+                self._barrier.wait(timeout=3)
+            except threading.BrokenBarrierError:
+                pass
+            return super().get_repository(owner, name)
+        finally:
+            with self._inflight_lock:
+                self._inflight -= 1
+
+
+def test_scan_many_runs_sources_concurrently_up_to_limit(tmp_path):
+    store = SqliteStore(str(tmp_path / "parallel.sqlite"))
+    run = store.create_discovery_run()
+    sources = [
+        _register_source(store, run["id"], f"github:example/awesome-{suffix}")
+        for suffix in ("a", "b", "c", "d")
+    ]
+    client = ConcurrentFixtureGithub()
+    fetcher = MarkdownFetcher(
+        client,
+        store,
+        str(tmp_path / "cache"),
+        SourceLimits(max_concurrency=2),
+    )
+
+    reports = fetcher.scan_many(sources, run["id"])
+
+    assert [report["source_id"] for report in reports] == [
+        source["id"] for source in sources
+    ]
+    assert all(report["status"] == "succeeded" for report in reports)
+    assert all(report["files_changed"] == 1 for report in reports)
+    assert client.max_inflight == 2
+
+
+def test_scan_many_never_exceeds_run_byte_budget(tmp_path):
+    store = SqliteStore(str(tmp_path / "parallel-budget.sqlite"))
+    run = store.create_discovery_run()
+    sources = [
+        _register_source(store, run["id"], f"github:example/awesome-{suffix}")
+        for suffix in ("a", "b")
+    ]
+    client = FixtureGithub()
+    fetcher = MarkdownFetcher(
+        client,
+        store,
+        str(tmp_path / "cache"),
+        SourceLimits(max_concurrency=2, max_total_bytes_per_source=10_000_000),
+    )
+    budget = len(client.content) + 10
+
+    reports = fetcher.scan_many(
+        sources, run["id"], remaining_total_bytes=budget
+    )
+
+    assert sum(report["bytes_fetched"] for report in reports) <= budget
+    assert sum(report["files_changed"] for report in reports) == 1
+    assert sum(
+        int(report["budget_exhausted"]) for report in reports
+    ) == 1
+
+
+def test_pipeline_fetch_uses_configured_concurrency(tmp_path):
+    config_dir = _write_pipeline_config(tmp_path)
+    config_path = config_dir / "source-discovery.yml"
+    config_path.write_text(
+        config_path.read_text().replace(
+            "rescan_interval_days: 7",
+            "rescan_interval_days: 7\n    max_concurrency: 2",
+        ),
+        encoding="utf-8",
+    )
+    store = SqliteStore(str(tmp_path / "pipeline-parallel.sqlite"))
+    pipeline = AwesomeIntelligencePipeline(
+        store, TrackingGithub(), str(config_dir), str(tmp_path / "data")
+    )
+
+    result = pipeline.run()
+
+    assert result["summary"]["sources_scanned"] == 2
+    assert result["summary"]["entries"] == 22
+    assert store.get_discovery_run("run-000001")["status"] == "succeeded"
+    stages = store.get_run_stages("run-000001")
+    assert set(
+        stages["fetch"]["cursor"]["completed_source_ids"]
+    ) == {
+        "github:example/awesome-ai",
+        "github:example/awesome-data",
+    }
 
 
 class CliSyncGithub(FixtureGithub):

@@ -47,7 +47,10 @@ data outputs so state survives separate runs.
 
 - Source count, file count, per-file bytes, per-source bytes, per-run bytes,
   cache bytes, request timeout, and response size are bounded.
-- The fetcher is currently sequential.
+- The fetcher scans sources with bounded concurrency
+  (`min(max_concurrency, 16, source_count)` workers; default 1 = serial)
+  under a shared grant/refund run-byte budget; cache writes are serialized
+  and the shared GitHub client lock-guards its counters.
 - Failed/partial source scans preserve the last successful revision and set a
   persisted retry time.
 - Keyword jobs use leases and persisted retry timestamps; expired running jobs

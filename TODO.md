@@ -5,8 +5,6 @@ and acceptance gates are in [`docs/acceptance-criteria.md`](docs/acceptance-crit
 
 ## Optional enhancements
 
-- [ ] If parallel fetch is needed, implement bounded concurrency rather than
-  setting `max_concurrency` above the current serial executor.
 - [ ] Decide whether relative repository links should be supported; the current
   parser intentionally accepts only direct GitHub repository URLs.
 - [ ] Add automatic alias suggestions (without silently merging canonical

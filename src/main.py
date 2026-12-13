@@ -1180,17 +1180,12 @@ def sources_scan(source_id, due_only, force, limit, max_files, dry_run, fmt, git
                 SourceLimits(**limit_cfg),
                 include_paths=list(config.get("markdown_paths", [])) or None,
             )
-            remaining_total_bytes = fetcher.limits.max_total_bytes_per_run
-            reports = []
-            for row in records:
-                report = fetcher.scan(
-                    row,
-                    run["id"],
-                    force=force,
-                    remaining_total_bytes=remaining_total_bytes,
-                )
-                remaining_total_bytes -= report["bytes_fetched"]
-                reports.append(report)
+            reports = fetcher.scan_many(
+                records,
+                run["id"],
+                force=force,
+                remaining_total_bytes=fetcher.limits.max_total_bytes_per_run,
+            )
             failures = sum(row["failures"] for row in reports)
             commands.sqlite_store.finish_discovery_run(
                 run["id"], "partial" if failures else "succeeded",
