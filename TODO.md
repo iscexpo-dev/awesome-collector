@@ -5,8 +5,6 @@ and acceptance gates are in [`docs/acceptance-criteria.md`](docs/acceptance-crit
 
 ## Optional enhancements
 
-- [ ] Decide whether relative repository links should be supported; the current
-  parser intentionally accepts only direct GitHub repository URLs.
 - [ ] Add automatic alias suggestions (without silently merging canonical
   terms); aliases are currently explicit.
 - [ ] Expose oldest-due age and per-provider budget metrics in

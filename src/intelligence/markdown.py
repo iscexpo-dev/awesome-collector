@@ -6,7 +6,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from markdown_it import MarkdownIt
 
@@ -16,6 +16,7 @@ _RAW_GITHUB_URL = re.compile(
     r"https?://(?:www\.)?github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?"
 )
 _PARSER = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
+_SEGMENT = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 @dataclass(frozen=True)
@@ -70,16 +71,75 @@ def _links(children: list[Any] | None) -> list[tuple[str, str]]:
     return found
 
 
-def _repository_id(url: str) -> str | None:
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or parsed.hostname not in {
-        "github.com", "www.github.com",
-    }:
-        return None
-    parts = [part for part in parsed.path.strip("/").split("/") if part]
+def _two_segment_id(parts: list[str]) -> str | None:
     if len(parts) != 2:
         return None
-    return repository_id_from_url(url)
+    owner, name = parts
+    name = name.removesuffix(".git")
+    if owner in {".", ".."} or name in {"", ".", ".."}:
+        return None
+    if not _SEGMENT.match(owner) or not _SEGMENT.match(name):
+        return None
+    return repository_id_from_url(f"https://github.com/{owner}/{name}")
+
+
+def _resolve_relative_parts(
+    path: str, source_id: str | None, document_path: str
+) -> list[str]:
+    """Resolve a relative link path against the document's repo path.
+
+    The synthetic base is ``github.com/{owner}/{repo}/{document_path}``
+    (branch segments excluded): ``.`` segments are dropped, ``..`` pops
+    one segment, and escapes above the host root are clamped, matching
+    RFC 3986 reference resolution. Path-absolute links resolve from the
+    host root and need no source identity.
+    """
+    if path.startswith("/"):
+        stack: list[str] = []
+    else:
+        if not source_id or not source_id.startswith("github:"):
+            return []
+        owner_repo = source_id[len("github:"):].split("/")
+        if len(owner_repo) != 2 or not all(owner_repo):
+            return []
+        doc_path = (document_path or "").strip("/")
+        doc_dir = doc_path.rsplit("/", 1)[0] if "/" in doc_path else ""
+        stack = [*owner_repo, *[s for s in doc_dir.split("/") if s]]
+    for raw_segment in path.split("/"):
+        segment = unquote(raw_segment)
+        if segment in {"", "."}:
+            continue
+        if segment == "..":
+            if stack:
+                stack.pop()
+            continue
+        stack.append(segment)
+    return stack
+
+
+def _repository_id(
+    url: str, source_id: str | None = None, document_path: str = "README.md"
+) -> str | None:
+    parsed = urlparse(url)
+    if parsed.hostname is not None:
+        # Absolute or protocol-relative URL: only http(s) github.com (or a
+        # scheme-less //github.com reference) can name a repository.
+        if parsed.hostname not in {"github.com", "www.github.com"}:
+            return None
+        if parsed.scheme not in {"http", "https", ""}:
+            return None
+        parts = [part for part in parsed.path.strip("/").split("/") if part]
+        if len(parts) != 2:
+            return None
+        if parsed.scheme:
+            return repository_id_from_url(url)
+        return _two_segment_id([unquote(part) for part in parts])
+    if parsed.scheme or not parsed.path:
+        # mailto:, javascript:, ftp:, anchor-only, and empty destinations
+        # never name a repository.
+        return None
+    parts = _resolve_relative_parts(parsed.path, source_id, document_path)
+    return _two_segment_id(parts)
 
 
 def _strip_link_labels(text: str, labels: set[str]) -> str:
@@ -107,6 +167,7 @@ def parse_document(document: ParsedDocument) -> ParseResult:
     in_table_cell = False
     table_row: list[dict[str, Any]] | None = None
     occurrence = 0
+    relative_occurrence = 0
 
     def add_entry(
         label: str,
@@ -117,11 +178,13 @@ def parse_document(document: ParsedDocument) -> ParseResult:
         line_end: int | None,
         raw_text: str,
     ) -> None:
-        nonlocal occurrence
-        target_id = _repository_id(url)
+        nonlocal occurrence, relative_occurrence
+        target_id = _repository_id(url, document.source_id, document.path)
         if not target_id:
             return
         occurrence += 1
+        if not urlparse(url).scheme:
+            relative_occurrence += 1
         canonical_url = f"https://github.com/{target_id[len('github:'):]}"
         entry_key = hashlib.sha256(
             "\0".join((
@@ -272,5 +335,6 @@ def parse_document(document: ParsedDocument) -> ParseResult:
         "entries": len(result.entries),
         "evidence": len(result.evidence),
         "sections": len(result.sections),
+        "relative_entries": relative_occurrence,
     }
     return result

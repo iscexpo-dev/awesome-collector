@@ -1062,6 +1062,56 @@ def test_markdown_nested_lists_and_line_ranges():
     )
 
 
+def test_relative_links_resolve_against_document_path():
+    fixture = PROJECT_ROOT / "tests/fixtures/awesome_lists/README-relative.md"
+    content = fixture.read_text(encoding="utf-8")
+    parsed = parse_document(
+        ParsedDocument(
+            source_id="github:example/awesome-ai",
+            revision_id="revision-relative",
+            content_sha256=hashlib.sha256(content.encode()).hexdigest(),
+            path="docs/lists/ai.md",
+            content=content,
+        )
+    )
+
+    assert [entry["canonical_target_id"] for entry in parsed.entries] == [
+        "github:other/project",
+        "github:example/awesome-ai",
+        "github:encoded/project",
+        "github:third/project",
+        "github:fourth/project",
+        "github:ref/project",
+        "github:table/project",
+    ]
+    assert parsed.diagnostics["relative_entries"] == 7
+    table_entry = parsed.entries[-1]
+    assert table_entry["description"] == "Table-cell relative link"
+
+
+def test_relative_link_resolution_depends_on_document_depth():
+    content = "- [Other](../../../other/project) — Depth dependent link.\n"
+
+    def parse_at(path):
+        return parse_document(
+            ParsedDocument(
+                source_id="github:example/awesome-ai",
+                revision_id="revision-depth",
+                content_sha256=hashlib.sha256(content.encode()).hexdigest(),
+                path=path,
+                content=content,
+            )
+        )
+
+    # From docs/ three "../" reach the host root and land on other/project;
+    # from docs/lists/ the same link stops one segment short (owner/other/
+    # project), which is not a repository path.
+    assert parse_at("docs/README.md").entries[0]["canonical_target_id"] == (
+        "github:other/project"
+    )
+    assert parse_at("docs/lists/ai.md").entries == []
+
+
 class PagedSearchClient(FixtureGithub):
     def __init__(self):
         super().__init__()

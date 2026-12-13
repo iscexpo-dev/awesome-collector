@@ -19,9 +19,22 @@ in non-code inline text.
   one-based line bounds.
 - Evidence is emitted for headings, link labels, descriptions, list context,
   and table cells, with heading path and line bounds.
-- Repository links are accepted only for two-segment `github.com` repository
-  URLs. Other hosts, relative links, and non-repository GitHub paths are not
-  followed or emitted as repository entries.
+- Repository links are accepted only when they resolve to a two-segment
+  `github.com` repository path. Absolute `github.com` URLs and
+  scheme-less `//github.com/...` references are accepted directly.
+  Relative links are resolved purely as strings against the synthetic
+  base `github.com/{owner}/{repo}/{document_path}` (RFC 3986 dot-segment
+  handling, percent-decoded per segment, escapes above the host root
+  clamped): path-absolute `/owner/repo` links resolve from the host root,
+  and `../` escapes from subdirectory list files (e.g.
+  `../../../../other/project` in `docs/lists/ai.md`) resolve to the
+  escaped repository. Resolution depends on document depth, so the same
+  relative link can resolve differently in different paths. In-repo file
+  links, same-page anchors, other hosts, non-http(s) schemes, backslash
+  separators, and paths resolving to other than two segments are not
+  emitted as repository entries. Nothing is fetched: resolution never
+  performs I/O and never dereferences a link. Entries resolved this way
+  are counted in `diagnostics["relative_entries"]`.
 - Entries retain canonical `github:owner/name`, canonical HTTPS URL, anchor,
   description, heading path, line bounds, raw inline text, source ID, and
   revision ID. Their stable key includes occurrence position, so repeated
@@ -35,11 +48,14 @@ GFM extension set.
 
 ## Boundaries and limitations
 
-- No arbitrary link is fetched, and relative links are not resolved.
+- No arbitrary link is fetched. Relative links are resolved only as
+  strings against the document's repo-relative path (branch segments are
+  not modelled), never followed.
 - `line_start`/`line_end` use Markdown-It token maps; table-cell evidence uses
   the containing inline token's line map.
 - The legacy `src.parser.markdown` API remains separate and unchanged for
   existing collection behavior; the new pipeline calls `parse_document`.
 - Fixture coverage exercises headings, inline/reference links, tables, bare
   URLs, deeply nested lists with exact line boundaries, table-row descriptions,
-  and fenced/inline code exclusion. See [`acceptance-criteria.md`](./acceptance-criteria.md).
+  relative-link resolution by document depth, and fenced/inline code
+  exclusion. See [`acceptance-criteria.md`](./acceptance-criteria.md).

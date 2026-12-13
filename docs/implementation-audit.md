@@ -118,7 +118,10 @@
 
 ## Final validation record
 
-- `uv run pytest -q`: **355 passed**.
+- Relative repository links are now supported in the intelligence
+  parser by pure string resolution against the document's repo-relative
+  path (no fetching, no branch modelling); see `docs/markdown-parser.md`.
+- `uv run pytest -q`: **357 passed**.
 - `uv run --extra dev ruff check src/intelligence tests/test_intelligence.py src/storage/sqlite.py`:
   passed.
 - `uv run --extra dev mypy src/intelligence src/storage/sqlite.py src/main.py src/github/client.py`:

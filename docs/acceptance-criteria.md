@@ -65,6 +65,12 @@ called out explicitly rather than hidden by a completion claim.
   location; repository identity is canonicalized.
 - [x] A deeply nested-list fixture covers exact line boundaries, heading paths,
   table-row descriptions, and code exclusion.
+- [x] Relative repository links resolve against the document's
+  repo-relative path (path-absolute, protocol-relative, `../` escapes,
+  encoded dot segments, table/reference forms) with depth-sensitive
+  results counted in diagnostics; in-repo files, anchors, other hosts,
+  non-http(s) schemes, and backslash/encoded-slash forms are rejected,
+  and resolution performs no I/O.
 
 ## P4 — Keyword intelligence
 
