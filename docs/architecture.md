@@ -8,7 +8,7 @@ collection/scoring/export commands. The intelligence pipeline is additive:
 
 | Module | Responsibility |
 |---|---|
-| `src/intelligence/sources.py` | Metadata classification, source discovery, bounded API-only Markdown fetch |
+| `src/intelligence/sources.py` | Metadata classification plus README validation, source discovery, bounded API-only Markdown fetch |
 | `src/intelligence/markdown.py` | Pure Markdown-It token parsing and source-attributed occurrences/evidence |
 | `src/intelligence/keywords.py` | Pure normalization, n-grams, deterministic scoring |
 | `src/intelligence/pipeline.py` | Run ordering, previous-job execution, fetch/parse/mine/queue |

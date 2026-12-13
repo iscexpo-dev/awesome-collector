@@ -5,7 +5,6 @@ and acceptance gates are in [`docs/acceptance-criteria.md`](docs/acceptance-crit
 
 ## Optional enhancements
 
-- [ ] Add README-based validation after metadata source classification.
 - [ ] If parallel fetch is needed, implement bounded concurrency rather than
   setting `max_concurrency` above the current serial executor.
 - [ ] Decide whether relative repository links should be supported; the current

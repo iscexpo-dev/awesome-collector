@@ -18,6 +18,7 @@ from src.intelligence.sources import (
     MarkdownFetcher,
     SourceLimits,
     classify_source,
+    validate_readme,
 )
 from src.main import cli
 from src.storage.sqlite import SqliteStore
@@ -34,6 +35,26 @@ class FixtureGithub:
         self.fail_content = False
         self.content_requests = 0
         self.request_count = 0
+        self.readme_requests = []
+        self.readme_overrides = {}
+
+    def get_readme(self, owner, name):
+        self.request_count += 1
+        self.readme_requests.append((owner, name))
+        if (owner, name) in self.readme_overrides:
+            override = self.readme_overrides[(owner, name)]
+            if override is None or isinstance(override, str):
+                return override
+            return {
+                "name": "README.md",
+                "encoding": "base64",
+                "content": base64.b64encode(override).decode("ascii"),
+            }
+        return {
+            "name": "README.md",
+            "encoding": "base64",
+            "content": base64.b64encode(self.content).decode("ascii"),
+        }
 
     def get_repository(self, owner, name):
         self.request_count += 1
@@ -244,6 +265,206 @@ def test_source_discovery_is_idempotent_and_does_not_promote_projects(tmp_path):
             "SELECT COUNT(*) FROM awesome_sources WHERE id = 'github:example/awesome-ai'"
         ).fetchone()[0] == 1
     assert repo["name"] == "awesome-ai"
+
+
+PROJECT_README = b"""# Awesome Foo
+
+An awesome little project for doing foo very well.
+
+## Installation
+
+Run the installer and then read the manual.
+
+## Usage
+
+Call the foo function from your own code.
+
+## License
+
+MIT. See the project repository for details: https://github.com/example/awesome-foo
+"""
+
+
+class ReadmeGateSearchClient(FixtureGithub):
+    def __init__(self):
+        super().__init__()
+        self.readme_overrides[("example", "awesome-foo")] = PROJECT_README
+        self.readme_overrides[("example", "awesome-missing")] = None
+
+    def search_repositories(self, query, per_page=100, page=1):
+        if page != 1:
+            return {"items": []}
+        base = {
+            "description": "A curated list of resources",
+            "language": "Markdown",
+            "topics": ["awesome-list"],
+            "default_branch": "main",
+        }
+        return {"items": [
+            {**base, "owner": {"login": "example"}, "name": "awesome-list",
+             "full_name": "example/awesome-list", "fork": False},
+            {**base, "owner": {"login": "example"}, "name": "awesome-foo",
+             "full_name": "example/awesome-foo", "fork": False},
+            {**base, "owner": {"login": "example"}, "name": "awesome-missing",
+             "full_name": "example/awesome-missing", "fork": False},
+        ]}
+
+
+def test_readme_validation_scores_curated_list_above_project_readme():
+    curated = validate_readme(
+        FIXTURE.read_text(encoding="utf-8"), "github:example/awesome-ai"
+    )
+    project = validate_readme(
+        PROJECT_README.decode("utf-8"), "github:example/awesome-foo"
+    )
+
+    assert curated.score >= 0.5
+    assert curated.distinct_repository_links >= 10
+    assert curated.sections >= 6
+    assert "readme_many_repository_links" in curated.evidence
+    assert project.score < 0.5
+    assert project.distinct_repository_links == 0
+
+
+def test_discovery_rejects_metadata_passing_candidate_with_project_readme(tmp_path):
+    store = SqliteStore(str(tmp_path / "readme-gate.sqlite"))
+    client = ReadmeGateSearchClient()
+    run = store.create_discovery_run()
+    discoverer = AwesomeSourceDiscoverer(client, store)
+
+    sources = discoverer.discover(run["id"], [], ["awesome in:name"], [])
+
+    # awesome-foo looks like a source in metadata but its README is a
+    # plain project README and is rejected; awesome-missing has no
+    # readable README and fails open on its metadata classification.
+    assert {source["id"] for source in sources} == {
+        "github:example/awesome-list",
+        "github:example/awesome-missing",
+    }
+    assert discoverer.readme_validation_stats == {
+        "readme_validated": 1,
+        "readme_rejected": 1,
+        "readme_unavailable": 1,
+    }
+    by_id = {source["id"]: source for source in sources}
+    assert "readme_validated" in by_id["github:example/awesome-list"]["evidence"]
+    assert (
+        "readme_unavailable"
+        in by_id["github:example/awesome-missing"]["evidence"]
+    )
+    assert not any(
+        row["id"] == "github:example/awesome-foo"
+        for row in store.list_awesome_sources(limit=10)
+    )
+    # Each candidate README was fetched exactly once despite the gate.
+    assert sorted(client.readme_requests) == [
+        ("example", "awesome-foo"),
+        ("example", "awesome-list"),
+        ("example", "awesome-missing"),
+    ]
+
+
+def test_discovery_readme_validation_can_be_disabled(tmp_path):
+    store = SqliteStore(str(tmp_path / "readme-gate-off.sqlite"))
+    client = ReadmeGateSearchClient()
+    run = store.create_discovery_run()
+    discoverer = AwesomeSourceDiscoverer(
+        client, store, SourceLimits(readme_validation_enabled=False)
+    )
+
+    sources = discoverer.discover(run["id"], [], ["awesome in:name"], [])
+
+    assert {source["id"] for source in sources} == {
+        "github:example/awesome-list",
+        "github:example/awesome-foo",
+        "github:example/awesome-missing",
+    }
+    assert client.readme_requests == []
+
+
+def test_keyword_job_demotes_candidate_failing_readme_validation(tmp_path):
+    config_dir = _write_pipeline_config(tmp_path)
+    store = SqliteStore(str(tmp_path / "keyword-readme.sqlite"))
+    run1 = store.create_discovery_run()
+    source = _register_source(store, run1["id"])
+    revision_id, _ = store.save_document_revision(
+        source_id=source["id"],
+        path="README.md",
+        content_sha256="keyword-readme-content",
+        content_path=str(tmp_path / "README.md"),
+        byte_count=0,
+    )
+    keyword_id = store.save_keyword_evidence(
+        "readme keyword",
+        "Readme Keyword",
+        {
+            "source_id": source["id"],
+            "revision_id": revision_id,
+            "evidence_type": "heading",
+            "evidence_text": "Readme Keyword",
+        },
+        run1["id"],
+        0.8,
+        {},
+    )
+    assert store.queue_keyword_job(
+        keyword_id, '"readme keyword" in:name', run1["id"], run1["run_number"]
+    )
+    run2 = store.create_discovery_run()
+    job = store.snapshot_eligible_keyword_jobs(run2["run_number"])[0]
+    client = ReadmeGateSearchClient()
+    pipeline = AwesomeIntelligencePipeline(
+        store, client, str(config_dir), str(tmp_path / "data")
+    )
+
+    pipeline._execute_jobs(
+        [job], run2["id"], {"failures": 0, "processed_jobs": 0}
+    )
+
+    with store._get_connection() as conn:
+        kinds = {
+            row["canonical_id"]: row["result_kind"]
+            for row in conn.execute(
+                "SELECT canonical_id, result_kind FROM search_results "
+                "WHERE job_id = ?",
+                (job["id"],),
+            )
+        }
+    assert kinds["github:example/awesome-list"] == "awesome_source_candidate"
+    assert kinds["github:example/awesome-foo"] == "repository_candidate"
+    assert kinds["github:example/awesome-missing"] == "awesome_source_candidate"
+    registered = {row["id"] for row in store.list_awesome_sources(limit=10)}
+    assert "github:example/awesome-foo" not in registered
+    assert "github:example/awesome-list" in registered
+
+
+def test_recursive_candidate_failing_readme_validation_is_not_registered(tmp_path):
+    config_dir = _write_pipeline_config(tmp_path)
+    store = SqliteStore(str(tmp_path / "recursive-readme.sqlite"))
+    run = store.create_discovery_run()
+    client = FixtureGithub()
+    client.readme_overrides[("example", "awesome-foo")] = PROJECT_README
+    pipeline = AwesomeIntelligencePipeline(
+        store, client, str(config_dir), str(tmp_path / "data")
+    )
+    stats: dict[str, object] = {
+        "failures": 0,
+        "repositories_enriched": 0,
+        "repositories_scored": 0,
+    }
+    entries = [{
+        "canonical_target_id": "github:example/awesome-foo",
+        "source_id": "github:example/awesome-ai",
+        "heading_path": ["Tools"],
+    }]
+
+    pipeline._persist_repository_entries(entries, run["id"], stats)
+
+    # The repository itself is still enriched and saved; only the
+    # Awesome-source registration is withheld.
+    assert store.get_repository("github:example/awesome-foo") is not None
+    assert store.list_awesome_sources(limit=10) == []
+    assert ("example", "awesome-foo") in client.readme_requests
 
 
 class ForkSearchClient(FixtureGithub):

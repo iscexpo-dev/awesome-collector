@@ -128,8 +128,9 @@ implemented. The verified phase status and remaining gaps are maintained in
 [`docs/acceptance-criteria.md`](docs/acceptance-criteria.md); do not treat this
 file's target requirements as evidence that every gate has passed.
 
-Known limitations include metadata-only source classification, serial fetching,
-bounded (not exhaustive) search coverage, and explicit-only alias creation.
+Known limitations include heuristic README validation of source candidates,
+serial fetching, bounded (not exhaustive) search coverage, and
+explicit-only alias creation.
 Resume uses persisted per-stage checkpoints (migration `0002`): completed
 stages are skipped, in-progress stages resume from their checkpointed cursor
 (e.g. already-fetched sources). Legacy parser

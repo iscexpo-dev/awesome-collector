@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 import httpx
 
+from src.intelligence.markdown import ParsedDocument, parse_document
 from src.storage.sqlite import SqliteStore
 
 
@@ -31,6 +32,9 @@ class SourceLimits:
     max_search_pages: int = 1
     max_failure_count: int = 5
     rescan_interval_days: int = 7
+    readme_validation_enabled: bool = True
+    readme_min_score: float = 0.5
+    readme_max_bytes: int = 1_000_000
 
     def __post_init__(self) -> None:
         for name in (
@@ -44,6 +48,7 @@ class SourceLimits:
             "max_concurrency",
             "max_search_pages",
             "max_failure_count",
+            "readme_max_bytes",
         ):
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be positive")
@@ -51,6 +56,8 @@ class SourceLimits:
             raise ValueError("rescan_interval_days cannot be negative")
         if not 0 <= self.min_confidence <= 1:
             raise ValueError("min_confidence must be between 0 and 1")
+        if not 0 <= self.readme_min_score <= 1:
+            raise ValueError("readme_min_score must be between 0 and 1")
 
 
 def classify_source(repository: dict[str, Any]) -> tuple[float, list[str]]:
@@ -73,6 +80,207 @@ def classify_source(repository: dict[str, Any]) -> tuple[float, list[str]]:
         confidence += 0.1
         evidence.append("markdown_primary_language")
     return min(confidence, 1.0), evidence
+
+
+@dataclass(frozen=True)
+class ReadmeValidation:
+    """Result of validating fetched README content as an Awesome list."""
+
+    score: float
+    evidence: tuple[str, ...]
+    distinct_repository_links: int
+    sections: int
+    entries: int
+
+
+def validate_readme(content: str, source_id: str | None = None) -> ReadmeValidation:
+    """Score README content as a curated Awesome list. Pure; performs no I/O.
+
+    Reuses the Markdown parser, so code fences/inline code never contribute
+    links. Links to the candidate repository itself do not count.
+    """
+    parsed = parse_document(ParsedDocument(
+        source_id=source_id or "github:unknown/readme-validation",
+        revision_id="readme-validation",
+        content_sha256=hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        path="README.md",
+        content=content,
+    ))
+    targets = {entry["canonical_target_id"] for entry in parsed.entries}
+    if source_id:
+        targets.discard(source_id)
+    headings = [s for s in parsed.sections if s["level"] <= 3]
+    title = str(headings[0]["title"]).casefold() if headings else ""
+    heading_text = " ".join(str(s["title"]) for s in headings[:3]).casefold()
+    intro = content[:4000]
+
+    evidence: list[str] = []
+    score = 0.0
+    distinct = len(targets)
+    if distinct >= 20:
+        score += 0.35
+        evidence.append("readme_many_repository_links")
+    elif distinct >= 10:
+        score += 0.28
+        evidence.append("readme_many_repository_links")
+    elif distinct >= 5:
+        score += 0.18
+        evidence.append("readme_repository_links")
+    elif distinct >= 3:
+        score += 0.10
+        evidence.append("readme_repository_links")
+
+    framing = f"{title} {heading_text}"
+    if re.search(r"\b(awesome|curated)\b", title) and re.search(
+        r"\b(list|collection|resources?|roundup)\b", f"{framing} {intro.casefold()}"
+    ):
+        score += 0.25
+        evidence.append("readme_curated_title")
+    elif re.search(
+        r"\bcurated\b.{0,40}\b(list|collection|resources?|set of|roundup)\b",
+        intro,
+        re.IGNORECASE | re.DOTALL,
+    ):
+        score += 0.15
+        evidence.append("readme_curated_intro")
+    elif "awesome" in title:
+        score += 0.08
+        evidence.append("readme_awesome_title")
+
+    if len(headings) >= 6:
+        score += 0.20
+        evidence.append("readme_many_sections")
+    elif len(headings) >= 4:
+        score += 0.14
+        evidence.append("readme_sections")
+    elif len(headings) >= 2:
+        score += 0.07
+        evidence.append("readme_sections")
+
+    if len(parsed.entries) >= 3:
+        described = sum(
+            1 for entry in parsed.entries
+            if len(str(entry.get("description") or "").strip()) >= 15
+        )
+        if described / len(parsed.entries) >= 0.5:
+            score += 0.10
+            evidence.append("readme_entry_descriptions")
+        structured = sum(
+            1 for item in parsed.evidence
+            if item["evidence_type"] in {"list_context", "table_cell"}
+        )
+        if structured >= 5:
+            score += 0.10
+            evidence.append("readme_structured_entries")
+
+    return ReadmeValidation(
+        score=min(score, 1.0),
+        evidence=tuple(evidence),
+        distinct_repository_links=distinct,
+        sections=len(headings),
+        entries=len(parsed.entries),
+    )
+
+
+def _decode_readme_payload(payload: Any) -> bytes | None:
+    if payload is None:
+        return None
+    if isinstance(payload, str):
+        return payload.encode("utf-8")
+    if not isinstance(payload, dict):
+        return None
+    content = payload.get("content")
+    if not isinstance(content, str) or not content:
+        return None
+    if str(payload.get("encoding") or "").casefold() == "base64":
+        try:
+            return base64.b64decode(re.sub(r"\s+", "", content), validate=True)
+        except ValueError:
+            return None
+    return content.encode("utf-8")
+
+
+def fetch_readme_validation(
+    client: Any,
+    owner: str,
+    name: str,
+    source_id: str | None = None,
+    max_bytes: int = 1_000_000,
+) -> ReadmeValidation | None:
+    """Fetch a repository README via the GitHub API and validate it.
+
+    Returns ``None`` when no usable README content is available (missing,
+    oversized-decoding failure, or transport error); callers treat that as
+    unavailable rather than as evidence against the candidate. Only the
+    configured GitHub API client is used; no Markdown URL is dereferenced
+    and ``download_url`` values are never followed here.
+    """
+    try:
+        getter = getattr(client, "get_readme", None)
+        if callable(getter):
+            payload = getter(owner, name)
+        else:
+            payload = client.get(f"/repos/{owner}/{name}/readme")
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    raw = _decode_readme_payload(payload)
+    if not raw:
+        return None
+    if len(raw) > max_bytes:
+        raw = raw[:max_bytes]
+    text = raw.decode("utf-8", errors="replace")
+    if not text.strip():
+        return None
+    return validate_readme(text, source_id)
+
+
+def apply_readme_validation(
+    client: Any,
+    source_id: str,
+    confidence: float,
+    evidence: list[str],
+    limits: SourceLimits,
+    cache: dict[str, tuple[bool, float, tuple[str, ...], str]] | None = None,
+) -> tuple[bool, float, list[str], str]:
+    """Combine metadata classification with README validation.
+
+    Returns ``(accepted, combined_confidence, evidence, outcome)`` where
+    outcome is ``validated``, ``rejected``, ``unavailable``, or
+    ``disabled``. A fetched README scoring below
+    ``limits.readme_min_score`` rejects the candidate; an unavailable
+    README fails open on the metadata decision.
+    """
+    if not limits.readme_validation_enabled:
+        return True, confidence, list(evidence), "disabled"
+    if cache is not None and source_id in cache:
+        accepted, final, cached_evidence, outcome = cache[source_id]
+        return accepted, final, list(cached_evidence), outcome
+    owner, name = source_id[len("github:"):].split("/", 1)
+    validation = fetch_readme_validation(
+        client, owner, name, source_id, limits.readme_max_bytes
+    )
+    if validation is None:
+        result = (True, confidence, [*evidence, "readme_unavailable"], "unavailable")
+    elif validation.score >= limits.readme_min_score:
+        combined = round(min(1.0, 0.4 * confidence + 0.6 * validation.score), 4)
+        result = (
+            True,
+            combined,
+            [*evidence, "readme_validated", *validation.evidence],
+            "validated",
+        )
+    else:
+        result = (
+            False,
+            confidence,
+            [*evidence, "readme_rejected", *validation.evidence],
+            "rejected",
+        )
+    if cache is not None:
+        cache[source_id] = (
+            result[0], result[1], tuple(result[2]), result[3],
+        )
+    return result[0], result[1], list(result[2]), result[3]
 
 
 def canonical_source_identity(repository: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
@@ -102,6 +310,11 @@ class AwesomeSourceDiscoverer:
         self.client = client
         self.store = store
         self.limits = limits or SourceLimits()
+        self.readme_validation_stats: dict[str, int] = {
+            "readme_validated": 0,
+            "readme_rejected": 0,
+            "readme_unavailable": 0,
+        }
 
     def discover(
         self,
@@ -112,6 +325,13 @@ class AwesomeSourceDiscoverer:
         method: str = "all",
     ) -> list[dict[str, Any]]:
         candidates: dict[str, dict[str, Any]] = {}
+        self.readme_validation_stats = {
+            "readme_validated": 0,
+            "readme_rejected": 0,
+            "readme_unavailable": 0,
+        }
+        validation_cache: dict[str, tuple[bool, float, tuple[str, ...], str]] = {}
+        validated_ids: set[str] = set()
         methods = {"seed", "search", "topic"} if method == "all" else {method}
         if "seed" in methods:
             for source_id in seeds[: self.limits.max_sources_per_run]:
@@ -142,6 +362,26 @@ class AwesomeSourceDiscoverer:
                     source_id, metadata = identity
                     confidence, evidence = classify_source(metadata)
                     if confidence < self.limits.min_confidence:
+                        continue
+                    # Configured seeds bypass this gate; search/topic
+                    # candidates must also look like a curated list in
+                    # their README, not just in repository metadata.
+                    accepted, confidence, evidence, outcome = (
+                        apply_readme_validation(
+                            self.client,
+                            source_id,
+                            confidence,
+                            evidence,
+                            self.limits,
+                            validation_cache,
+                        )
+                    )
+                    if source_id not in validated_ids:
+                        validated_ids.add(source_id)
+                        outcome_key = f"readme_{outcome}"
+                        if outcome_key in self.readme_validation_stats:
+                            self.readme_validation_stats[outcome_key] += 1
+                    if not accepted:
                         continue
                     candidate = candidates.setdefault(source_id, {
                         "repository": metadata,

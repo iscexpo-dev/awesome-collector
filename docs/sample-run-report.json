@@ -21,6 +21,9 @@
         "rate_limit_remaining": null,
         "budget_exhausted_sources": 0,
         "budget_exhausted_jobs": 0,
+        "readme_validated": 0,
+        "readme_rejected": 0,
+        "readme_unavailable": 0,
         "failures": 0,
         "errors": []
       }
@@ -45,6 +48,9 @@
         "rate_limit_remaining": null,
         "budget_exhausted_sources": 0,
         "budget_exhausted_jobs": 0,
+        "readme_validated": 0,
+        "readme_rejected": 0,
+        "readme_unavailable": 0,
         "failures": 0,
         "errors": []
       }

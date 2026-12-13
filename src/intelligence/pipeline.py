@@ -14,6 +14,7 @@ from src.intelligence.sources import (
     AwesomeSourceDiscoverer,
     MarkdownFetcher,
     SourceLimits,
+    apply_readme_validation,
     canonical_source_identity,
     classify_source,
 )
@@ -37,6 +38,9 @@ _DEFAULT_STATS: dict[str, Any] = {
     "rate_limit_remaining": None,
     "budget_exhausted_sources": 0,
     "budget_exhausted_jobs": 0,
+    "readme_validated": 0,
+    "readme_rejected": 0,
+    "readme_unavailable": 0,
     "failures": 0,
 }
 
@@ -53,6 +57,26 @@ class AwesomeIntelligencePipeline:
         self.client = client
         self.config_dir = config_dir
         self.data_dir = data_dir
+        self._cached_source_limits: SourceLimits | None = None
+
+    def _source_limits(self) -> SourceLimits:
+        """Return cached source limits, falling back to defaults.
+
+        ``run()`` populates the cache from config (raising on invalid
+        config there); standalone entry points such as ``keywords search``
+        reuse it and fall back to defaults when config is unavailable.
+        """
+        if self._cached_source_limits is None:
+            try:
+                cfg = load_config(self.config_dir, "source-discovery").get(
+                    "source_discovery", {}
+                )
+                self._cached_source_limits = SourceLimits(
+                    **cfg.get("limits", {})
+                )
+            except (RuntimeError, TypeError, ValueError):
+                self._cached_source_limits = SourceLimits()
+        return self._cached_source_limits
 
     def run(
         self, trigger: str = "manual", dry_run: bool = False, resume: bool = False
@@ -73,6 +97,7 @@ class AwesomeIntelligencePipeline:
             "keyword_discovery", {}
         )
         source_limits = SourceLimits(**source_cfg.get("limits", {}))
+        self._cached_source_limits = source_limits
         run = self.store.get_resumable_discovery_run() if resume else None
         resumed = run is not None
         if run is None:
@@ -153,6 +178,11 @@ class AwesomeIntelligencePipeline:
                     run_id, "discovery"
                 )
                 discovered: list[dict[str, Any]] = []
+                validation_stats = {
+                    "readme_validated": 0,
+                    "readme_rejected": 0,
+                    "readme_unavailable": 0,
+                }
                 if source_cfg.get("enabled", True):
                     discoverer = AwesomeSourceDiscoverer(
                         self.client, self.store, source_limits
@@ -162,6 +192,9 @@ class AwesomeIntelligencePipeline:
                         seeds=list(source_cfg.get("seeds", [])),
                         search_queries=list(source_cfg.get("search_queries", [])),
                         topics=list(source_cfg.get("topics", [])),
+                    )
+                    validation_stats.update(
+                        discoverer.readme_validation_stats
                     )
                 source_ids = [source["id"] for source in discovered]
                 scan_limit = source_limits.max_sources_per_run
@@ -175,12 +208,17 @@ class AwesomeIntelligencePipeline:
                             break
                         source_ids.append(queued_source["id"])
                 stats["sources_discovered"] = len(discovered)
+                for key, value in validation_stats.items():
+                    stats[key] = int(value)
                 sync_counters()
                 self.store.finish_run_stage(
                     run_id,
                     "discovery",
                     "succeeded",
-                    {"sources_discovered": len(discovered)},
+                    {
+                        "sources_discovered": len(discovered),
+                        **validation_stats,
+                    },
                     stats,
                     cursor={"source_ids": source_ids},
                 )
@@ -423,6 +461,12 @@ class AwesomeIntelligencePipeline:
             stats["sources_discovered"] = int(
                 discovery.get("sources_discovered") or 0
             )
+            for key in (
+                "readme_validated",
+                "readme_rejected",
+                "readme_unavailable",
+            ):
+                stats[key] = int(discovery.get(key) or 0)
 
         if self._stage_complete(stages, "fetch"):
             fetch = stages["fetch"].get("stats") or {}
@@ -500,6 +544,9 @@ class AwesomeIntelligencePipeline:
             if track is not stats:
                 track.setdefault("errors", []).append(message)
 
+        validation_cache: dict[
+            str, tuple[bool, float, tuple[str, ...], str]
+        ] = {}
         for job in jobs:
             if not self.store.start_keyword_job(job["id"]):
                 continue
@@ -546,6 +593,19 @@ class AwesomeIntelligencePipeline:
                     if confidence >= 0.7
                     else "repository_candidate"
                 )
+                if result_kind == "awesome_source_candidate":
+                    accepted, confidence, evidence, _outcome = (
+                        apply_readme_validation(
+                            self.client,
+                            repo_id,
+                            confidence,
+                            evidence,
+                            self._source_limits(),
+                            validation_cache,
+                        )
+                    )
+                    if not accepted:
+                        result_kind = "repository_candidate"
                 results.append({
                     "canonical_id": repo_id,
                     "url": metadata.get("html_url")
@@ -699,6 +759,9 @@ class AwesomeIntelligencePipeline:
 
         taxonomy = load_categories(self.config_dir)
         json_store = JsonStore(self.data_dir)
+        validation_cache: dict[
+            str, tuple[bool, float, tuple[str, ...], str]
+        ] = {}
         for repo_id, provenance in sources_for_repo.items():
             if self.store.get_repository(repo_id) is None and self.client is not None:
                 owner, name = repo_id[len("github:"):].split("/", 1)
@@ -740,7 +803,19 @@ class AwesomeIntelligencePipeline:
                     self.store.save_repository(repo)
                     json_store.save_repository(repo)
                     confidence, evidence = classify_source(data)
+                    accepted = False
                     if confidence >= 0.7:
+                        accepted, confidence, evidence, _outcome = (
+                            apply_readme_validation(
+                                self.client,
+                                repo_id,
+                                confidence,
+                                evidence,
+                                self._source_limits(),
+                                validation_cache,
+                            )
+                        )
+                    if accepted:
                         self.store.register_awesome_source(
                             source_id=repo_id,
                             discovery_method="recursive",

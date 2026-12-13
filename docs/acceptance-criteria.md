@@ -26,6 +26,12 @@ called out explicitly rather than hidden by a completion claim.
   classifier false positives have dedicated tests.
 - [x] Search results that are forks collapse to the upstream repository
   identity so they do not inflate source diversity.
+- [x] Metadata-passing search/topic/keyword/recursive candidates are
+  README-validated (`validate_readme`, `readme_min_score`): fetched README
+  content that does not look like a curated list rejects/demotes the
+  candidate, combined confidence and evidence are stored, validated /
+  rejected / unavailable outcomes are counted per discovery stage, and an
+  unavailable README fails open. Configured seeds bypass the gate.
 
 ## P2 — Incremental fetch
 
@@ -119,8 +125,9 @@ called out explicitly rather than hidden by a completion claim.
 
 ## Documented limitations (not required gates)
 
-- Source classification remains metadata-only; README evidence is not fetched
-  before a candidate is registered.
+- README validation is heuristic: lists that keep their entries in linked
+  sub-pages can score below `readme_min_score` and be rejected until a
+  later sighting, and an unreadable README fails open on metadata alone.
 - Fetching is sequential; `max_concurrency` is enforced as `1`.
 - Search coverage is bounded by `max_search_pages` and is not exhaustive.
 - Checkpoints are per-stage with in-stage cursors for jobs/fetch/parse;

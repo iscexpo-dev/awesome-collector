@@ -27,4 +27,7 @@ source_discovery:
     max_search_pages: 2
     max_failure_count: 5
     rescan_interval_days: 7
+    readme_validation_enabled: true
+    readme_min_score: 0.50
+    readme_max_bytes: 1000000
 

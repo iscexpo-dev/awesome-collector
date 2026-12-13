@@ -15,6 +15,31 @@ Recursive and keyword search results are registered only when metadata
 classification reaches the configured confidence threshold. Recursive
 candidates are queued and are selected for scanning on a later run.
 
+### README validation
+
+Metadata classification is necessary but not sufficient for search, topic,
+keyword, and recursive candidates. After a candidate reaches
+`min_confidence`, its README is fetched once through the GitHub API
+(`readme_max_bytes` cap, `download_url` never followed) and scored by
+`validate_readme()` in `src/intelligence/sources.py`: distinct outbound
+repository links (excluding self-links), curated-list framing in the
+title/intro, section count, entry-description density, and structured
+list/table entries, reusing the pure Markdown parser so code content never
+contributes links. A fetched README scoring below `readme_min_score`
+(default 0.50) rejects the candidate: discovery does not register it,
+keyword search demotes it to `repository_candidate`, and recursive
+registration is withheld (the repository itself is still enriched).
+Combined confidence is `0.4 * metadata + 0.6 * README` with
+`readme_validated` plus the README evidence labels stored as classification
+evidence. If no README can be read, validation fails open on the metadata
+decision (`readme_unavailable` evidence). Configured seeds bypass the gate
+as trusted operator input. Tune or disable via
+`readme_validation_enabled`, `readme_min_score`, and `readme_max_bytes`
+under `limits` in `config/source-discovery.yml`. Pipeline runs report
+`readme_validated` / `readme_rejected` / `readme_unavailable` counters for
+the discovery stage; validation outcomes are cached per run so repeat
+sightings of the same candidate do not refetch its README.
+
 ## Markdown path and request policy
 
 `markdown_paths` contains the allowed path patterns. Defaults include root
@@ -53,8 +78,10 @@ time from `rescan_interval_days`.
 ## Observed limitations
 
 - Search is bounded by `max_search_pages`; it is not exhaustive.
-- The source classifier uses metadata; it does not fetch README evidence to
-  validate a candidate before registering it.
+- README validation is a heuristic score over the fetched README; a list
+  whose README is mostly in linked sub-pages can score below threshold and
+  be rejected until a later discovery sighting, and an unavailable README
+  deliberately fails open on metadata.
 - The request executor is serial.
 
 Coverage reports are observations, not claims that all public Awesome lists

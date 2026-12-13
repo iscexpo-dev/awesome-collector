@@ -100,13 +100,19 @@
 - Current sample run output was generated with the mocked `FixtureGithub`
   client and is saved in `sample-run-report.json`; it reports 20 API calls on
   run 1 (including repository enrichment) and 10 on run 2.
+- Metadata-passing candidates (search/topic, keyword-search, recursive)
+  are additionally README-validated: the fetched README is scored for
+  curated-list structure and candidates below `readme_min_score` are
+  rejected/demoted, with `readme_validated`/`readme_rejected`/
+  `readme_unavailable` counters in pipeline stats. An unreadable README
+  fails open; configured seeds bypass the gate.
 - Remaining known limitations are tracked in `acceptance-criteria.md`:
-  metadata-only source classification, sequential fetches, bounded search
+  heuristic README validation, sequential fetches, bounded search
   coverage, and explicit-only alias creation.
 
 ## Final validation record
 
-- `uv run pytest -q`: **347 passed**.
+- `uv run pytest -q`: **352 passed**.
 - `uv run --extra dev ruff check src/intelligence tests/test_intelligence.py src/storage/sqlite.py`:
   passed.
 - `uv run --extra dev mypy src/intelligence src/storage/sqlite.py src/main.py src/github/client.py`:
