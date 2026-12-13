@@ -1,0 +1,28 @@
+keyword_discovery:
+  enabled: true
+  stopwords_file: config/keyword-stopwords.txt
+  min_tokens: 1
+  max_tokens: 4
+  qualification:
+    min_independent_sources: 2
+    min_evidence_count: 3
+  scoring:
+    weights:
+      source_diversity: 0.30
+      heading_strength: 0.20
+      linked_project_density: 0.15
+      recurrence: 0.15
+      specificity: 0.10
+      novelty: 0.10
+    noise_penalty_max: 0.25
+  search:
+    templates:
+      - '"{keyword}" in:name'
+      - '"{keyword}" in:description'
+      - '"{keyword}" in:readme'
+    max_queries_per_keyword: 3
+    max_jobs_per_run: 100
+    max_results_per_query: 30
+    max_retries: 4
+    no_result_cooldown_days: 14
+    keyword_cooldown_days: 30

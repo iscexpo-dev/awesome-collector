@@ -222,3 +222,17 @@ package name derived from the repo matches) or to a package alone
 | STALE | 30 days |
 | ARCHIVED | 90 days |
 | UNKNOWN | 14 days |
+
+## Awesome Intelligence
+
+Migration `0001` adds the pipeline state without replacing these legacy tables.
+New storage covers discovery runs, Awesome sources, Markdown documents and
+immutable revisions, scans, source entries, keyword terms/evidence/aliases,
+keyword search jobs, and attributed search results. The complete table and
+relationship map is in [`data-model.md`](data-model.md); operational behavior
+and known limits are in [`architecture.md`](architecture.md).
+
+Markdown bodies are held in the bounded `data/cache/markdown` filesystem
+cache. SQLite stores revision hashes and cache metadata rather than unbounded
+document bodies. Search jobs carry creation and eligibility run numbers so
+mined terms cannot be searched in the same run.

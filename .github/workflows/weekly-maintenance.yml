@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: awesome-collector-state
+  cancel-in-progress: false
+
 jobs:
   maintenance:
     runs-on: ubuntu-latest

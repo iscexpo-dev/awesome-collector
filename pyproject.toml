@@ -11,6 +11,7 @@ dependencies = [
     "httpx>=0.27",
     "PyYAML>=6.0",
     "markdown>=3.6",
+    "markdown-it-py>=3.0",
     "beautifulsoup4>=4.12",
     "click>=8.1",
     "typing-extensions>=4.9",
@@ -35,6 +36,9 @@ awesome = "src.main:cli"
 
 [tool.setuptools.packages.find]
 include = ["src*"]
+
+[tool.setuptools.package-data]
+"src.storage" = ["migrations/*.sql"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

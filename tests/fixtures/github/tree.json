@@ -1,0 +1,12 @@
+{
+  "sha": "fixture-tree-sha",
+  "url": "https://api.github.com/repos/example/awesome-ai/git/trees/fixture-tree-sha",
+  "tree": [
+    {"path": "README.md", "mode": "100644", "type": "blob", "sha": "blob-readme-1", "size": 1850},
+    {"path": "docs/curation.md", "mode": "100644", "type": "blob", "sha": "blob-curation-1", "size": 400},
+    {"path": "docs/guide.pdf", "mode": "100644", "type": "blob", "sha": "blob-pdf-1", "size": 6000},
+    {"path": "vendor/README.md", "mode": "100644", "type": "blob", "sha": "blob-vendor-1", "size": 500},
+    {"path": "lists/agents.mdx", "mode": "100644", "type": "blob", "sha": "blob-agents-1", "size": 900}
+  ],
+  "truncated": false
+}

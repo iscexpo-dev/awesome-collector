@@ -2,10 +2,11 @@ import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import click
 
-from src.config import load_categories
+from src.config import load_categories, load_config
 from src.normalize.dedupe import dedupe_repositories
 from src.normalize.repository import create_repository_from_api, normalize_repository
 from src.normalize.urls import repository_from_row
@@ -376,8 +377,36 @@ class CLICommands:
             ],
         }
 
-    def sync(self, github_token: str | None = None) -> dict:
-        return self.collect(github_token=github_token)
+    def run_intelligence_sync(
+        self,
+        github_token: str | None = None,
+        dry_run: bool = False,
+        resume: bool = False,
+    ) -> dict:
+        from src.github.client import GitHubClient
+        from src.intelligence.pipeline import AwesomeIntelligencePipeline
+
+        client = _get_github_client(github_token) or GitHubClient()
+        try:
+            return AwesomeIntelligencePipeline(
+                self.sqlite_store, client, self.config_dir, self.data_dir
+            ).run(trigger="cli", dry_run=dry_run, resume=resume)
+        finally:
+            client.close()
+
+    def sync(
+        self,
+        github_token: str | None = None,
+        dry_run: bool = False,
+        resume: bool = False,
+    ) -> dict:
+        intelligence = self.run_intelligence_sync(
+            github_token, dry_run, resume=resume
+        )
+        if dry_run:
+            return {"intelligence": intelligence, "dry_run": True}
+        collection = self.collect(github_token=github_token)
+        return {"collection": collection, "intelligence": intelligence}
 
     def update(self, github_token: str | None = None) -> dict:
         return self.collect(github_token=github_token)
@@ -830,10 +859,18 @@ def generate(docs_dir):
 
 @cli.command()
 @click.option("--github-token", envvar="GITHUB_TOKEN", default=None)
-def sync(github_token):
-    """Sync repository data"""
+@click.option("--dry-run", is_flag=True, help="Preview without persisting or searching")
+@click.option(
+    "--resume",
+    is_flag=True,
+    help="Resume the most recent interrupted discovery run",
+)
+def sync(github_token, dry_run, resume):
+    """Run the incremental Awesome intelligence and repository sync"""
     commands = CLICommands()
-    result = commands.sync(github_token=github_token)
+    result = commands.sync(
+        github_token=github_token, dry_run=dry_run, resume=resume
+    )
     click.echo(json.dumps(result, indent=2))
 
 
@@ -878,9 +915,41 @@ def score(github_token):
 
 @cli.command()
 @click.option("--daily", is_flag=True, help="Generate daily report")
-def report(daily):
+@click.option("--discovery", is_flag=True, help="Report Awesome source pipeline activity")
+@click.option("--keywords", is_flag=True, help="Report keyword and queue activity")
+@click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="text")
+def report(daily, discovery, keywords, fmt):
     """Generate reports"""
     commands = CLICommands()
+    if discovery or keywords:
+        result = commands.sqlite_store.get_intelligence_report()
+        if fmt == "json":
+            click.echo(json.dumps(result, sort_keys=True))
+            return
+        lines = []
+        if discovery:
+            latest = result["latest_run"] or {}
+            run_stats = latest.get("stats", {})
+            lines.extend([
+                f"Awesome sources: {result['sources']['total']}",
+                f"Source scans: {result['scans']['total']}",
+                f"Documents changed: {result['scans']['files_changed']}",
+                f"Documents unchanged: {result['scans']['files_unchanged']}",
+                f"Fetch failures: {result['scans']['failures']}",
+                f"Latest run API calls: {run_stats.get('api_calls', 0)}",
+                f"Latest run transport retries: {run_stats.get('retry_count', 0)}",
+                f"Latest run job retries: {run_stats.get('job_retries', 0)}",
+                f"Rate limit remaining: {run_stats.get('rate_limit_remaining')}",
+                f"Budget-exhausted jobs: {run_stats.get('budget_exhausted_jobs', 0)}",
+            ])
+        if keywords:
+            lines.extend([
+                f"Keyword candidates: {result['keywords']['total']}",
+                f"Keyword jobs: {sum(result['queue'].values())}",
+                f"Job statuses: {json.dumps(result['queue'], sort_keys=True)}",
+            ])
+        click.echo("\n".join(lines))
+        return
     result = commands.report(daily=daily)
     click.echo(result)
 
@@ -975,6 +1044,405 @@ def findings(repository):
     commands = CLICommands()
     result = commands.security_findings(repository_id=repository)
     click.echo(json.dumps(result, indent=2, default=str))
+
+
+@cli.group()
+def sources():
+    """Manage the independent Awesome source registry."""
+
+
+@sources.command("list")
+@click.option("--status", default=None)
+@click.option("--due", is_flag=True)
+@click.option("--limit", type=click.IntRange(min=1), default=100)
+@click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="text")
+def sources_list(status, due, limit, fmt):
+    commands = CLICommands()
+    if due:
+        rows = commands.sqlite_store.get_due_awesome_sources(limit=limit)
+        if status:
+            rows = [row for row in rows if row["status"] == status]
+    else:
+        rows = commands.sqlite_store.list_awesome_sources(status=status, limit=limit)
+    if fmt == "json":
+        click.echo(json.dumps({"ok": True, "items": rows}, sort_keys=True))
+    else:
+        for row in rows:
+            click.echo(f"{row['id']}  {row['status']}  confidence={row['confidence']:.2f}")
+
+
+@sources.command("discover")
+@click.option("--method", type=click.Choice(["seed", "search", "topic", "all"]), default="all")
+@click.option("--query", "queries", multiple=True)
+@click.option("--limit", type=click.IntRange(min=1), default=20)
+@click.option("--min-confidence", type=click.FloatRange(min=0, max=1), default=0.7)
+@click.option("--dry-run", is_flag=True)
+@click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="json")
+@click.option("--github-token", envvar="GITHUB_TOKEN", default=None)
+def sources_discover(method, queries, limit, min_confidence, dry_run, fmt, github_token):
+    from src.github.client import GitHubClient
+    from src.intelligence.sources import AwesomeSourceDiscoverer, SourceLimits
+
+    commands = CLICommands()
+    config = load_config(commands.config_dir, "source-discovery").get(
+        "source_discovery", {}
+    )
+    if dry_run:
+        result = {
+            "ok": True, "dry_run": True, "command": "sources.discover",
+            "queries": list(queries) or config.get("search_queries", []),
+            "seeds": config.get("seeds", []),
+        }
+    else:
+        client = _get_github_client(github_token) or GitHubClient()
+        run = commands.sqlite_store.create_discovery_run("sources.discover")
+        try:
+            configured_limits = {
+                key: value for key, value in config.get("limits", {}).items()
+                if key not in {"max_sources_per_run", "min_confidence"}
+            }
+            limits = SourceLimits(
+                max_sources_per_run=limit,
+                min_confidence=min_confidence,
+                **configured_limits,
+            )
+            items = AwesomeSourceDiscoverer(
+                client, commands.sqlite_store, limits
+            ).discover(
+                run["id"],
+                list(config.get("seeds", [])),
+                list(queries) or list(config.get("search_queries", [])),
+                list(config.get("topics", [])),
+                method,
+            )
+            commands.sqlite_store.finish_discovery_run(
+                run["id"], "succeeded", {"sources_discovered": len(items)}
+            )
+            result = {
+                "ok": True, "command": "sources.discover",
+                "run_id": run["id"], "items": [item["id"] for item in items],
+            }
+        except Exception as exc:
+            commands.sqlite_store.finish_discovery_run(
+                run["id"], "failed", {}, str(exc)
+            )
+            raise click.ClickException(str(exc)) from exc
+        finally:
+            client.close()
+    click.echo(json.dumps(result, sort_keys=True) if fmt == "json" else str(result))
+
+
+@sources.command("scan")
+@click.option("--source", "source_id", default=None)
+@click.option("--due-only", is_flag=True)
+@click.option("--force", is_flag=True)
+@click.option("--limit", type=click.IntRange(min=1), default=20)
+@click.option("--max-files", type=click.IntRange(min=1), default=None)
+@click.option("--dry-run", is_flag=True)
+@click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="json")
+@click.option("--github-token", envvar="GITHUB_TOKEN", default=None)
+def sources_scan(source_id, due_only, force, limit, max_files, dry_run, fmt, github_token):
+    from src.github.client import GitHubClient
+    from src.intelligence.sources import MarkdownFetcher, SourceLimits
+
+    commands = CLICommands()
+    records = (
+        commands.sqlite_store.get_due_awesome_sources(limit=max(limit, 1000))
+        if due_only
+        else commands.sqlite_store.list_awesome_sources(
+            status=None, limit=max(limit, 1000)
+        )
+    )
+    if source_id:
+        records = [row for row in records if row["id"] == source_id]
+        if not records:
+            raise click.ClickException(f"Unknown Awesome source: {source_id}")
+    records = records[:limit]
+    if dry_run:
+        result = {
+            "ok": True, "dry_run": True, "command": "sources.scan",
+            "sources_planned": [row["id"] for row in records],
+        }
+    else:
+        client = _get_github_client(github_token) or GitHubClient()
+        run = commands.sqlite_store.create_discovery_run("sources.scan")
+        try:
+            config = load_config(commands.config_dir, "source-discovery").get(
+                "source_discovery", {}
+            )
+            limit_cfg = dict(config.get("limits", {}))
+            if max_files is not None:
+                limit_cfg["max_files_per_source"] = max_files
+            fetcher = MarkdownFetcher(
+                client,
+                commands.sqlite_store,
+                f"{commands.data_dir}/cache/markdown",
+                SourceLimits(**limit_cfg),
+                include_paths=list(config.get("markdown_paths", [])) or None,
+            )
+            remaining_total_bytes = fetcher.limits.max_total_bytes_per_run
+            reports = []
+            for row in records:
+                report = fetcher.scan(
+                    row,
+                    run["id"],
+                    force=force,
+                    remaining_total_bytes=remaining_total_bytes,
+                )
+                remaining_total_bytes -= report["bytes_fetched"]
+                reports.append(report)
+            failures = sum(row["failures"] for row in reports)
+            commands.sqlite_store.finish_discovery_run(
+                run["id"], "partial" if failures else "succeeded",
+                {"sources_scanned": len(reports), "failures": failures},
+            )
+            result = {
+                "ok": not failures, "command": "sources.scan",
+                "run_id": run["id"], "items": reports,
+            }
+        except Exception as exc:
+            commands.sqlite_store.finish_discovery_run(
+                run["id"], "failed", {}, str(exc)
+            )
+            raise click.ClickException(str(exc)) from exc
+        finally:
+            client.close()
+    click.echo(json.dumps(result, sort_keys=True) if fmt == "json" else str(result))
+
+
+@cli.command("parse")
+@click.option("--source", "source_id", default=None)
+@click.option("--changed-only/--all", default=True)
+@click.option("--revision", default=None)
+@click.option("--limit", type=click.IntRange(min=1), default=100)
+@click.option("--dry-run", is_flag=True)
+@click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="json")
+def parse_command(source_id, changed_only, revision, limit, dry_run, fmt):
+    commands = CLICommands()
+    pending = commands.sqlite_store.get_unparsed_revisions(
+        limit=limit, include_parsed=not changed_only
+    )
+    if source_id:
+        pending = [row for row in pending if row["source_id"] == source_id]
+    if revision:
+        pending = [row for row in pending if row["revision_id"] == revision]
+    if dry_run:
+        result = {"ok": True, "dry_run": True, "documents_planned": len(pending)}
+    else:
+        from src.intelligence.pipeline import AwesomeIntelligencePipeline
+
+        run = commands.sqlite_store.create_discovery_run("parse")
+        pipeline = AwesomeIntelligencePipeline(
+            commands.sqlite_store, client=None, config_dir=commands.config_dir,
+            data_dir=commands.data_dir,
+        )
+        stats = {"entries": 0, "keyword_candidates": 0, "failures": 0}
+        pipeline._parse_pending(
+            run["id"],
+            stats,
+            source_id=source_id,
+            revision_id=revision,
+            limit=limit,
+            include_parsed=not changed_only,
+            mine_keywords=False,
+        )
+        commands.sqlite_store.finish_discovery_run(run["id"], "succeeded", stats)
+        result = {"ok": True, "run_id": run["id"], "summary": stats}
+    click.echo(json.dumps(result, sort_keys=True) if fmt == "json" else str(result))
+
+
+@cli.group()
+def keywords():
+    """Review mined terms and schedule future GitHub searches."""
+
+
+@keywords.command("mine")
+@click.option("--run-id", default=None)
+@click.option("--source", "source_id", default=None)
+@click.option("--min-confidence", type=click.FloatRange(min=0, max=1), default=0.0)
+@click.option("--dry-run", is_flag=True)
+@click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="json")
+def keywords_mine(run_id, source_id, min_confidence, dry_run, fmt):
+    commands = CLICommands()
+    if dry_run:
+        result = {"ok": True, "dry_run": True, "command": "keywords.mine"}
+    else:
+        from src.intelligence.pipeline import AwesomeIntelligencePipeline
+
+        created_run = run_id is None
+        run = (
+            commands.sqlite_store.create_discovery_run("keywords.mine")
+            if created_run
+            else commands.sqlite_store.get_discovery_run(run_id)
+        )
+        if run is None:
+            raise click.ClickException(f"Unknown discovery run: {run_id}")
+        stats = {"entries": 0, "keyword_candidates": 0, "failures": 0}
+        candidates = AwesomeIntelligencePipeline(
+            commands.sqlite_store, client=None, config_dir=commands.config_dir,
+            data_dir=commands.data_dir,
+        )._parse_pending(
+            run["id"],
+            stats,
+            source_id=source_id,
+            include_parsed=True,
+            min_score=min_confidence,
+        )
+        if created_run:
+            commands.sqlite_store.finish_discovery_run(run["id"], "succeeded", stats)
+        result = {
+            "ok": not stats["failures"],
+            "run_id": run["id"],
+            "items": candidates,
+            "summary": stats,
+        }
+    click.echo(json.dumps(result, sort_keys=True) if fmt == "json" else str(result))
+
+
+@keywords.command("list")
+@click.option("--status", default=None)
+@click.option("--min-score", type=click.FloatRange(min=0, max=1), default=0.0)
+@click.option("--limit", type=click.IntRange(min=1), default=100)
+@click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="json")
+def keywords_list(status, min_score, limit, fmt):
+    rows = [
+        row for row in CLICommands().sqlite_store.list_keyword_terms(status, limit)
+        if row["score"] >= min_score
+    ]
+    click.echo(
+        json.dumps({"ok": True, "items": rows}, sort_keys=True)
+        if fmt == "json"
+        else "\n".join(f"{r['normalized_term']} {r['score']:.3f} {r['status']}" for r in rows)
+    )
+
+
+@keywords.command("show")
+@click.argument("term")
+@click.option("--evidence-limit", type=click.IntRange(min=1), default=20)
+@click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="json")
+def keywords_show(term, evidence_limit, fmt):
+    row = CLICommands().sqlite_store.get_keyword_detail(term, evidence_limit)
+    if row is None:
+        raise click.ClickException(f"Unknown keyword: {term}")
+    click.echo(json.dumps(row, sort_keys=True) if fmt == "json" else str(row))
+
+
+def _review_keyword(term: str, status: str, reason: str | None) -> None:
+    if not CLICommands().sqlite_store.set_keyword_status(term, status, reason):
+        raise click.ClickException(f"Unknown keyword: {term}")
+    click.echo(json.dumps({"ok": True, "term": term, "status": status}, sort_keys=True))
+
+
+@keywords.command("approve")
+@click.argument("term")
+@click.option("--reason", default=None)
+def keywords_approve(term, reason):
+    _review_keyword(term, "approved", reason)
+
+
+@keywords.command("reject")
+@click.argument("term")
+@click.option("--reason", default=None)
+def keywords_reject(term, reason):
+    _review_keyword(term, "rejected", reason)
+
+
+@keywords.command("alias")
+@click.argument("term")
+@click.argument("alias")
+@click.option(
+    "--type",
+    "alias_type",
+    type=click.Choice(["variant", "acronym", "spelling", "plural", "manual"]),
+    default="manual",
+)
+def keywords_alias(term, alias, alias_type):
+    added = CLICommands().sqlite_store.add_keyword_alias(term, alias, alias_type)
+    if not added:
+        raise click.ClickException(f"Alias already exists for keyword: {term}")
+    click.echo(json.dumps({
+        "ok": True, "term": term, "alias": alias, "type": alias_type,
+    }, sort_keys=True))
+
+
+@keywords.command("queue")
+@click.option("--min-confidence", type=click.FloatRange(min=0, max=1), default=None)
+@click.option("--limit", type=click.IntRange(min=1), default=100)
+@click.option("--dry-run", is_flag=True)
+@click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="json")
+def keywords_queue(min_confidence, limit, dry_run, fmt):
+    commands = CLICommands()
+    qualifying = commands.sqlite_store.get_qualifying_keywords(limit=limit)
+    if min_confidence is not None:
+        qualifying = [row for row in qualifying if row["score"] >= min_confidence]
+    if dry_run:
+        result = {"ok": True, "dry_run": True, "eligible_keywords": len(qualifying)}
+    else:
+        from src.intelligence.pipeline import AwesomeIntelligencePipeline
+
+        run = commands.sqlite_store.create_discovery_run("keywords.queue")
+        stats: dict[str, Any] = {"queued_jobs": 0}
+        cfg = load_config(commands.config_dir, "keyword-discovery").get(
+            "keyword_discovery", {}
+        )
+        AwesomeIntelligencePipeline(
+            commands.sqlite_store, client=None, config_dir=commands.config_dir,
+            data_dir=commands.data_dir,
+        )._queue_qualified_keywords(
+            qualifying, run["id"], run["run_number"], cfg, stats
+        )
+        commands.sqlite_store.finish_discovery_run(run["id"], "succeeded", stats)
+        result = {"ok": True, "run_id": run["id"], "summary": stats}
+    click.echo(json.dumps(result, sort_keys=True) if fmt == "json" else str(result))
+
+
+@keywords.command("search")
+@click.option("--due-only", is_flag=True, default=True)
+@click.option("--limit", type=click.IntRange(min=1), default=100)
+@click.option("--dry-run", is_flag=True)
+@click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="json")
+@click.option("--github-token", envvar="GITHUB_TOKEN", default=None)
+def keywords_search(due_only, limit, dry_run, fmt, github_token):
+    if dry_run:
+        result = {"ok": True, "dry_run": True, "message": "No searches executed."}
+    else:
+        from src.github.client import GitHubClient
+        from src.intelligence.pipeline import AwesomeIntelligencePipeline
+
+        commands = CLICommands()
+        client = _get_github_client(github_token) or GitHubClient()
+        run = commands.sqlite_store.create_discovery_run("keywords.search")
+        try:
+            jobs = commands.sqlite_store.snapshot_eligible_keyword_jobs(
+                run["run_number"], limit
+            )
+            stats: dict[str, Any] = {"processed_jobs": 0, "failures": 0, "api_calls": 0}
+            AwesomeIntelligencePipeline(
+                commands.sqlite_store, client, commands.config_dir, commands.data_dir
+            )._execute_jobs(jobs, run["id"], stats)
+            commands.sqlite_store.finish_discovery_run(
+                run["id"], "partial" if stats["failures"] else "succeeded", stats
+            )
+            result = {"ok": not stats["failures"], "run_id": run["id"], "summary": stats}
+        except Exception as exc:
+            commands.sqlite_store.finish_discovery_run(run["id"], "failed", {}, str(exc))
+            raise click.ClickException(str(exc)) from exc
+        finally:
+            client.close()
+    click.echo(json.dumps(result, sort_keys=True) if fmt == "json" else str(result))
+
+
+@cli.group()
+def queue():
+    """Inspect persistent keyword-search queue state."""
+
+
+@queue.command("stats")
+@click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="json")
+def queue_stats(fmt):
+    stats = CLICommands().sqlite_store.get_queue_stats()
+    result = {"ok": True, "statuses": stats, "total": sum(stats.values())}
+    click.echo(json.dumps(result, sort_keys=True) if fmt == "json" else str(result))
 
 
 @cli.command()

@@ -1,0 +1,29 @@
+source_discovery:
+  enabled: true
+  markdown_paths:
+    - README*.md
+    - README*.mdx
+    - docs/*.md
+    - docs/*.mdx
+    - lists/*.md
+    - lists/*.mdx
+  seeds:
+    - github:sindresorhus/awesome
+  search_queries:
+    - "awesome in:name"
+    - "awesome-list in:name"
+  topics:
+    - awesome-list
+  limits:
+    max_sources_per_run: 5
+    max_files_per_source: 20
+    max_file_bytes: 1000000
+    max_total_bytes_per_source: 5000000
+    max_total_bytes_per_run: 20000000
+    max_cache_bytes: 100000000
+    request_timeout_seconds: 30
+    max_concurrency: 1
+    min_confidence: 0.70
+    max_search_pages: 2
+    max_failure_count: 5
+    rescan_interval_days: 7

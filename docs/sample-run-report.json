@@ -1,0 +1,58 @@
+{
+  "description": "Fixture-based two-run integration sample; no live GitHub requests.",
+  "runs": [
+    {
+      "run_id": "run-000001",
+      "run_number": 1,
+      "summary": {
+        "sources_discovered": 2,
+        "sources_scanned": 2,
+        "documents_changed": 2,
+        "documents_unchanged": 0,
+        "entries": 22,
+        "repositories_enriched": 10,
+        "repositories_scored": 10,
+        "keyword_candidates": 195,
+        "queued_jobs": 2,
+        "processed_jobs": 0,
+        "api_calls": 20,
+        "retry_count": 0,
+        "job_retries": 0,
+        "rate_limit_remaining": null,
+        "budget_exhausted_sources": 0,
+        "budget_exhausted_jobs": 0,
+        "failures": 0,
+        "errors": []
+      }
+    },
+    {
+      "run_id": "run-000002",
+      "run_number": 2,
+      "summary": {
+        "sources_discovered": 2,
+        "sources_scanned": 2,
+        "documents_changed": 0,
+        "documents_unchanged": 2,
+        "entries": 0,
+        "repositories_enriched": 0,
+        "repositories_scored": 0,
+        "keyword_candidates": 0,
+        "queued_jobs": 0,
+        "processed_jobs": 2,
+        "api_calls": 10,
+        "retry_count": 0,
+        "job_retries": 0,
+        "rate_limit_remaining": null,
+        "budget_exhausted_sources": 0,
+        "budget_exhausted_jobs": 0,
+        "failures": 0,
+        "errors": []
+      }
+    }
+  ],
+  "invariant": {
+    "run_1_searches_for_new_keywords": 0,
+    "run_1_new_job_minimum_eligibility_run": 2,
+    "run_2_processed_run_1_jobs": true
+  }
+}
