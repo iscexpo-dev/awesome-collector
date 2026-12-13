@@ -48,11 +48,17 @@ refreshed without creating a duplicate body revision.
 ## Migration application
 
 `src/storage/migrations/0001_awesome_intelligence.sql` is the first managed
-additive migration; the prior schema had no migration ledger. The migration
-runner applies it transactionally and records it in
-`awesome_collector_migrations`. Foreign keys are enabled on every store
-connection. `tests/test_intelligence.py` upgrades a disposable legacy database
-containing a repository row and verifies that the row survives.
+additive migration; the prior schema had no migration ledger.
+`src/storage/migrations/0002_resume_checkpoints.sql` adds
+`discovery_run_stages` (run ID + stage primary key, status, cursor JSON,
+stage stats JSON, timestamps), persisting one checkpoint row per pipeline
+stage (`jobs`, `discovery`, `fetch`, `parse`, `queue`) per discovery run.
+The migration runner applies migrations transactionally in version order and
+records them in `awesome_collector_migrations`. Foreign keys are enabled on
+every store connection. `tests/test_intelligence.py` upgrades a disposable
+legacy database containing a repository row and verifies that the row
+survives, and upgrades a database stopped at `0001` while preserving its
+runs.
 
 `source_documents.current_revision_id` is a nullable pointer to the latest successful revision; because a document row is created before its first revision, the pointer is validated by the storage layer when updated rather than enforced as a cyclic foreign key.
 

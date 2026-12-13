@@ -125,14 +125,44 @@ def test_migration_upgrades_legacy_database_without_losing_rows(tmp_path):
         ).fetchone() == ("github:legacy/project",)
         assert upgraded.execute("PRAGMA foreign_keys").fetchone() == (0,)
         assert upgraded.execute(
-            "SELECT version FROM awesome_collector_migrations"
-        ).fetchall() == [("0001",)]
+            "SELECT version FROM awesome_collector_migrations ORDER BY version"
+        ).fetchall() == [("0001",), ("0002",)]
+        assert upgraded.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name='discovery_run_stages'"
+        ).fetchone() == ("discovery_run_stages",)
 
     SqliteStore(str(database))
     with sqlite3.connect(database) as reopened:
         assert reopened.execute(
             "SELECT COUNT(*) FROM awesome_collector_migrations"
-        ).fetchone() == (1,)
+        ).fetchone() == (2,)
+
+
+def test_migration_0002_upgrades_database_at_0001_without_touching_runs(tmp_path):
+    database = tmp_path / "at-0001.sqlite"
+    store = SqliteStore(str(database))
+    run = store.create_discovery_run("cli")
+    store.finish_discovery_run(run["id"], "succeeded", {"processed_jobs": 3})
+
+    # Simulate a database that stopped at migration 0001.
+    conn = sqlite3.connect(database)
+    conn.execute("DROP TABLE discovery_run_stages")
+    conn.execute(
+        "DELETE FROM awesome_collector_migrations WHERE version = '0002'"
+    )
+    conn.commit()
+    conn.close()
+
+    reopened = SqliteStore(str(database))
+    with sqlite3.connect(database) as upgraded:
+        assert upgraded.execute(
+            "SELECT version FROM awesome_collector_migrations ORDER BY version"
+        ).fetchall() == [("0001",), ("0002",)]
+    preserved = reopened.get_discovery_run(run["id"])
+    assert preserved["status"] == "succeeded"
+    assert preserved["stats"] == {"processed_jobs": 3}
+    assert reopened.get_run_stages(run["id"]) == {}
 
 
 def test_migration_connection_enables_foreign_keys(tmp_path):
@@ -1146,6 +1176,175 @@ def test_sync_resume_reuses_interrupted_run_number(tmp_path):
     help_result = CliRunner().invoke(cli, ["sync", "--help"])
     assert help_result.exit_code == 0
     assert "--resume" in help_result.output
+
+
+class TrackingGithub(FixtureGithub):
+    """Fixture client that records calls and can simulate a hard crash."""
+
+    def __init__(self):
+        super().__init__()
+        self.repo_calls = []
+        self.paths = []
+        self.crash_tree_for = None
+
+    def get_repository(self, owner, name):
+        self.repo_calls.append((owner, name))
+        return super().get_repository(owner, name)
+
+    def get(self, path, **kwargs):
+        self.paths.append(path)
+        if self.crash_tree_for and self.crash_tree_for in path:
+            raise RuntimeError("simulated crash")
+        return super().get(path, **kwargs)
+
+    def tree_calls(self):
+        return [p for p in self.paths if "/git/trees/" in p]
+
+    def seed_repo_calls(self):
+        return [
+            call for call in self.repo_calls
+            if call in {("example", "awesome-ai"), ("example", "awesome-data")}
+        ]
+
+
+def test_run_stage_checkpoint_lifecycle(tmp_path):
+    store = SqliteStore(str(tmp_path / "stages.sqlite"))
+    run = store.create_discovery_run()
+
+    started = store.start_run_stage(run["id"], "jobs")
+    assert started["status"] == "running"
+    store.checkpoint_run_stage(
+        run["id"], "jobs", {"processed_jobs": 1},
+        {"processed_jobs": 1},
+        cursor={"completed_job_ids": ["job-1"]},
+    )
+    checkpointed = store.get_run_stages(run["id"])["jobs"]
+    assert checkpointed["stats"] == {"processed_jobs": 1}
+    assert checkpointed["cursor"] == {"completed_job_ids": ["job-1"]}
+
+    store.finish_run_stage(
+        run["id"], "jobs", "succeeded", {"processed_jobs": 2},
+        {"processed_jobs": 2},
+    )
+    # Starting a completed stage must not reopen it.
+    again = store.start_run_stage(run["id"], "jobs")
+    assert again["status"] == "succeeded"
+
+    with pytest.raises(ValueError):
+        store.start_run_stage(run["id"], "bogus")
+
+
+def test_resume_skips_completed_stages_after_parse_crash(tmp_path, monkeypatch):
+    import src.intelligence.pipeline as pipeline_module
+
+    config_dir = _write_pipeline_config(tmp_path)
+    client = TrackingGithub()
+    store = SqliteStore(str(tmp_path / "resume-parse.sqlite"))
+    pipeline = AwesomeIntelligencePipeline(
+        store, client, str(config_dir), str(tmp_path / "data")
+    )
+
+    original_parse = pipeline_module.parse_document
+    crash = {"enabled": True}
+
+    def flaky_parse(document):
+        if crash["enabled"] and document.source_id == "github:example/awesome-data":
+            raise RuntimeError("simulated crash")
+        return original_parse(document)
+
+    monkeypatch.setattr(pipeline_module, "parse_document", flaky_parse)
+    with pytest.raises(RuntimeError):
+        pipeline.run(trigger="cli")
+
+    run_row = store.get_discovery_run("run-000001")
+    assert run_row["status"] == "failed"
+    stages = store.get_run_stages("run-000001")
+    assert stages["jobs"]["status"] == "succeeded"
+    assert stages["discovery"]["status"] == "succeeded"
+    assert stages["fetch"]["status"] == "succeeded"
+    assert stages["parse"]["status"] == "running"
+    assert "queue" not in stages
+    tree_calls_after_crash = len(client.tree_calls())
+    seed_calls_after_crash = len(client.seed_repo_calls())
+    assert tree_calls_after_crash == 2
+
+    crash["enabled"] = False
+    result = pipeline.run(trigger="cli", resume=True)
+
+    assert result["resumed"] is True
+    assert result["run_number"] == 1
+    # Discovery and fetch were not repeated on resume.
+    assert len(client.tree_calls()) == tree_calls_after_crash
+    assert len(client.seed_repo_calls()) == seed_calls_after_crash
+    assert store.get_discovery_run("run-000001")["status"] == "succeeded"
+    stages = store.get_run_stages("run-000001")
+    assert {name: row["status"] for name, row in stages.items()} == {
+        "discovery": "succeeded",
+        "fetch": "succeeded",
+        "jobs": "succeeded",
+        "parse": "succeeded",
+        "queue": "succeeded",
+    }
+    summary = result["summary"]
+    assert summary["sources_discovered"] == 2
+    assert summary["sources_scanned"] == 2
+    assert summary["entries"] == 22
+    with store._get_connection() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM source_entries"
+        ).fetchone()[0] == 22
+        assert conn.execute(
+            "SELECT COUNT(DISTINCT entry_key) FROM source_entries"
+        ).fetchone()[0] == 22
+        jobs = conn.execute(
+            """SELECT created_run_number, available_after_run_number
+               FROM keyword_search_jobs"""
+        ).fetchall()
+        assert jobs
+        assert all(row["created_run_number"] == 1 for row in jobs)
+        assert all(row["available_after_run_number"] >= 2 for row in jobs)
+
+
+def test_resume_skips_fetched_sources_after_fetch_crash(tmp_path):
+    config_dir = _write_pipeline_config(tmp_path)
+    client = TrackingGithub()
+    client.crash_tree_for = "awesome-data"
+    store = SqliteStore(str(tmp_path / "resume-fetch.sqlite"))
+    pipeline = AwesomeIntelligencePipeline(
+        store, client, str(config_dir), str(tmp_path / "data")
+    )
+
+    with pytest.raises(RuntimeError):
+        pipeline.run(trigger="cli")
+
+    stages = store.get_run_stages("run-000001")
+    assert stages["fetch"]["status"] == "running"
+    assert stages["fetch"]["cursor"]["completed_source_ids"] == [
+        "github:example/awesome-ai"
+    ]
+    assert stages["fetch"]["stats"]["sources_scanned"] == 1
+    tree_calls_after_crash = len(client.tree_calls())
+    contents_after_crash = client.content_requests
+
+    client.crash_tree_for = None
+    result = pipeline.run(trigger="cli", resume=True)
+
+    assert result["resumed"] is True
+    assert result["run_number"] == 1
+    # Only the interrupted source was fetched again.
+    assert len(client.tree_calls()) == tree_calls_after_crash + 1
+    assert client.content_requests == contents_after_crash + 1
+    summary = result["summary"]
+    assert summary["sources_scanned"] == 2
+    assert summary["documents_changed"] == 2
+    assert summary["entries"] == 22
+    assert store.get_discovery_run("run-000001")["status"] == "succeeded"
+    stages = store.get_run_stages("run-000001")
+    assert stages["fetch"]["status"] == "succeeded"
+    assert stages["fetch"]["cursor"]["completed_source_ids"] == [
+        "github:example/awesome-ai",
+        "github:example/awesome-data",
+    ]
 
 
 

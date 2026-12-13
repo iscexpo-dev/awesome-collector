@@ -50,11 +50,13 @@
 - The only historical schema adjustment is the idempotent
   `categories.parent_id` addition in `SqliteStore`.
 - **Selected migration version: `0001`**. There is no migration history to
-  continue from; the supplied `0002` file is a proposal, not an applied
-  migration. The additive migration was validated against a copy of the live
-  database: row counts were unchanged, `PRAGMA integrity_check` returned `ok`,
-  `PRAGMA foreign_key_check` returned no violations, and migration `0001` was
-  recorded once.
+  continue from at baseline. The additive migration was validated against a
+  copy of the live database: row counts were unchanged,
+  `PRAGMA integrity_check` returned `ok`, `PRAGMA foreign_key_check` returned
+  no violations, and migration `0001` was recorded once. A later additive
+  migration `0002` (`discovery_run_stages` resume checkpoints) follows the
+  same ledger in version order; it was validated on disposable databases
+  stopped at `0001` and on a copy of the live database (see below).
 
 ## Compatibility choices and risks
 
@@ -79,28 +81,33 @@
 
 ## Implementation verification
 
-- Migration `0001` is packaged under `src/storage/migrations/`; the migration
-  test upgrades a disposable legacy database and verifies a pre-existing
-  repository row survives. The production database is not used as a migration
-  test target.
+- Migrations `0001`–`0002` are packaged under `src/storage/migrations/`; the
+  migration tests upgrade a disposable legacy database (pre-`0001`) and a
+  database stopped at `0001`, verifying pre-existing rows/runs survive. The
+  production database is not used as a migration test target.
 - The pipeline persists run numbers, sources, document revisions, entries,
   keyword evidence, queue jobs, and attributed search results. Automated tests
   cover the two-run passive invariant across reopened SQLite, CLI-level
   `awesome sync` plus legacy collection, pagination/false-positive filtering,
   source retry caps, nested-list parsing, fork collapse, per-keyword cooldown,
   resume, and online backup/restore.
+- Resume is checkpointed per stage (`discovery_run_stages`): crash-simulation
+  tests interrupt the pipeline during parse (completed jobs/discovery/fetch
+  stages are skipped, no extra tree/seed calls) and during fetch of the
+  second source (the already-fetched source is not re-fetched), then resume
+  the same run number to completion without duplicate entries or
+  double-counted stage stats.
 - Current sample run output was generated with the mocked `FixtureGithub`
   client and is saved in `sample-run-report.json`; it reports 20 API calls on
   run 1 (including repository enrichment) and 10 on run 2.
 - Remaining known limitations are tracked in `acceptance-criteria.md`:
   metadata-only source classification, sequential fetches, bounded search
-  coverage, stage re-execution rather than fine-grained resume checkpoints, and
-  explicit-only alias creation.
+  coverage, and explicit-only alias creation.
 
 ## Final validation record
 
-- `uv run pytest -q`: **343 passed**.
-- `uv run --extra dev ruff check src/intelligence tests/test_intelligence.py`:
+- `uv run pytest -q`: **347 passed**.
+- `uv run --extra dev ruff check src/intelligence tests/test_intelligence.py src/storage/sqlite.py`:
   passed.
 - `uv run --extra dev mypy src/intelligence src/storage/sqlite.py src/main.py src/github/client.py`:
   **11 errors in six legacy components** remain (`src/storage/markdown.py`,
@@ -109,12 +116,18 @@
   errors were reported in `src/intelligence/`.
 - `uv lock --check --offline`: passed.
 - `uv build --offline --wheel`: passed; the wheel contains
-  `src/storage/migrations/0001_awesome_intelligence.sql`.
-- Migration against a temporary copy of the live 559-repository database:
-  passed with unchanged row counts, `integrity_check=ok`, no foreign-key
-  violations, and one ledger entry. A later CLI smoke check upgraded the local
-  `data/database/awesome.sqlite`; repository/category/link row counts remained
-  559/58/719 and all new pipeline tables were empty.
+  `src/storage/migrations/0001_awesome_intelligence.sql` and
+  `src/storage/migrations/0002_resume_checkpoints.sql`.
+- Migration `0001` against a temporary copy of the live 559-repository
+  database: passed with unchanged row counts, `integrity_check=ok`, no
+  foreign-key violations, and one ledger entry. A later CLI smoke check
+  upgraded the local `data/database/awesome.sqlite` to `0001`;
+  repository/category/link row counts remained 559/58/719 and all new
+  pipeline tables were empty.
+- Migration `0002` against a fresh temporary copy of that database: passed
+  with unchanged 559/58/719 row counts, `integrity_check=ok`, no foreign-key
+  violations, and ledger `[0001, 0002]`. The tracked live database itself was
+  left at `0001`; `0002` applies automatically on the next real store open.
 - Root/nested CLI help, all workflow YAML parsing, and sample JSON parsing:
   passed.
 - The new pipeline has only mocked GitHub responses in unit/integration

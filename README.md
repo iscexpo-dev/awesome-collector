@@ -64,8 +64,10 @@ improves rate limits. Tokens are never stored in the database.
 
 The existing repository tables remain intact. Migration `0001` adds the
 Awesome source, document revision, entry, keyword, queue, and search-result
-tables. SQLite is the operational source of truth at
-`data/database/awesome.sqlite`; Markdown cache bodies are derived artifacts.
+tables; migration `0002` adds per-stage resume checkpoints so
+`awesome sync --resume` skips completed stages. SQLite is the operational
+source of truth at `data/database/awesome.sqlite`; Markdown cache bodies are
+derived artifacts.
 The daily, weekly, and manual Actions workflows serialize writes and commit
 the database/cache alongside existing `data/` and `docs/` outputs so queue
 state survives independent workflow runs.

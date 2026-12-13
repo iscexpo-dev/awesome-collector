@@ -120,7 +120,7 @@ demonstrated by an automated end-to-end test.
 
 ## Current implementation status
 
-The additive pipeline, migration `0001`, nested CLI, workflow persistence,
+The additive pipeline, migrations `0001`–`0002`, nested CLI, workflow persistence,
 two-run passive-queue integration test, CLI-level `awesome sync` integration
 test, source pagination/retry-cap tests, nested-list/table fixture, fork
 collapse, per-keyword cooldown, resume support, and backup/restore coverage are
@@ -129,7 +129,9 @@ implemented. The verified phase status and remaining gaps are maintained in
 file's target requirements as evidence that every gate has passed.
 
 Known limitations include metadata-only source classification, serial fetching,
-bounded (not exhaustive) search coverage, explicit-only alias creation, and
-resume that re-executes stages without fine-grained checkpoints. Legacy parser
+bounded (not exhaustive) search coverage, and explicit-only alias creation.
+Resume uses persisted per-stage checkpoints (migration `0002`): completed
+stages are skipped, in-progress stages resume from their checkpointed cursor
+(e.g. already-fetched sources). Legacy parser
 call sites continue using their existing implementation; the new intelligence
 parser is additive rather than a compatibility wrapper.

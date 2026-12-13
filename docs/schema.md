@@ -228,7 +228,10 @@ package name derived from the repo matches) or to a package alone
 Migration `0001` adds the pipeline state without replacing these legacy tables.
 New storage covers discovery runs, Awesome sources, Markdown documents and
 immutable revisions, scans, source entries, keyword terms/evidence/aliases,
-keyword search jobs, and attributed search results. The complete table and
+keyword search jobs, and attributed search results. Migration `0002` adds
+`discovery_run_stages`, one checkpoint row per stage per run (status, cursor
+JSON, stage stats JSON) used by `awesome sync --resume` to skip completed
+stages and continue interrupted ones from their cursor. The complete table and
 relationship map is in [`data-model.md`](data-model.md); operational behavior
 and known limits are in [`architecture.md`](architecture.md).
 

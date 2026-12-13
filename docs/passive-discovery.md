@@ -16,8 +16,14 @@ that snapshot are executed during that invocation.
 
 Interrupted runs can be resumed with `awesome sync --resume` / the pipeline
 `resume` flag. Resume reuses the interrupted run's number only when it is still
-the newest run, then re-executes stages idempotently; there are no per-stage
-checkpoints. A normal invocation always gets a new run number, and stale
+the newest run and restores its per-stage checkpoints (`discovery_run_stages`,
+migration `0002`): completed stages (`jobs`, `discovery`, `fetch`, `parse`,
+`queue`) are skipped, while an interrupted stage continues from its
+checkpointed cursor — per-job progress for searches, per-source progress for
+fetching, per-document progress for parsing — re-executing only the remaining
+work idempotently. Cumulative run stats are rebuilt from stage records on
+resume so a resumed stage is never double-counted. A normal invocation always
+gets a new run number, and stale
 `running` keyword jobs with expired leases are returned to retry state. This
 preserves the passive gate.
 

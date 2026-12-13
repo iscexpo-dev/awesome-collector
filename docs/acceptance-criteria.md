@@ -86,8 +86,12 @@ called out explicitly rather than hidden by a completion claim.
   keyword mining are integrated with existing storage and scoring.
 - [x] Reprocessing is idempotent for entries, evidence, and search results.
 - [x] Interrupted running keyword jobs become retryable after lease expiry.
-- [x] `--resume` reuses the newest interrupted run number and re-executes stages
-  idempotently; fine-grained per-stage checkpoints are not implemented.
+- [x] `--resume` reuses the newest interrupted (`running`/`failed`) run number
+  and restores per-stage checkpoints (migration `0002`,
+  `discovery_run_stages`): completed stages are skipped; interrupted stages
+  resume from their cursor (per-job searches, per-source fetches,
+  per-document parses) and finish idempotently without double-counting stats.
+  Covered by crash-simulation tests for the parse and fetch stages.
 - [x] A mocked `awesome sync` integration test covers the full intelligence
   pipeline plus legacy collection, and a second run proves queued search
   execution.
@@ -119,7 +123,10 @@ called out explicitly rather than hidden by a completion claim.
   before a candidate is registered.
 - Fetching is sequential; `max_concurrency` is enforced as `1`.
 - Search coverage is bounded by `max_search_pages` and is not exhaustive.
-- Resume reuses a run number but does not restore per-stage checkpoints.
+- Checkpoints are per-stage with in-stage cursors for jobs/fetch/parse;
+  discovery and queue stages re-run idempotently when interrupted (they are
+  cheap and deduplicated), and a job left `running` by a crash is only
+  re-eligible after its lease expires.
 - Alias inference is manual/explicit.
 - A real cross-workflow Actions run is not executed by the unit suite; workflow
   persistence is verified by configuration assertions plus the backup/restore

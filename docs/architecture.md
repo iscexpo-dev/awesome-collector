@@ -53,8 +53,11 @@ data outputs so state survives separate runs.
 - Keyword jobs use leases and persisted retry timestamps; expired running jobs
   are made eligible for retry.
 - A normal invocation creates a new run number. `--resume` reuses the newest
-  interrupted run number and re-executes stages idempotently; it does not
-  restore per-stage checkpoints.
+  interrupted (`running`/`failed`) run number and restores its per-stage
+  checkpoints from `discovery_run_stages` (migration `0002`): completed
+  stages are skipped, and an interrupted stage resumes from its persisted
+  cursor/stats (per-job for searches, per-source for fetching, per-document
+  for parsing) and re-executes only the remaining work idempotently.
 
 ## Compatibility and scope
 

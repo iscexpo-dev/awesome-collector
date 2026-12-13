@@ -7,6 +7,9 @@ from typing import Any
 
 from src.models import Repository
 
+RUN_STAGES = ("jobs", "discovery", "fetch", "parse", "queue")
+COMPLETED_RUN_STAGES = {"succeeded", "partial", "skipped"}
+
 
 class SqliteStore:
     def __init__(self, db_path: str = "data/database/awesome.sqlite"):
@@ -191,10 +194,11 @@ class SqliteStore:
         return data
 
     def get_resumable_discovery_run(self) -> dict[str, Any] | None:
-        """Return the newest run when it is still marked running.
+        """Return the newest run when it is interrupted or failed.
 
         Only the most recent run is resumable; reusing an older run number after
-        a newer run exists would break monotonic ordering.
+        a newer run exists would break monotonic ordering. Runs finished with
+        ``succeeded``, ``partial``, or ``cancelled`` are not resumed implicitly.
         """
         import json
 
@@ -203,11 +207,153 @@ class SqliteStore:
                 """SELECT * FROM discovery_runs
                    ORDER BY run_number DESC LIMIT 1"""
             ).fetchone()
-        if row is None or row["status"] != "running":
+        if row is None or row["status"] not in {"running", "failed"}:
             return None
         data = dict(row)
         data["stats"] = json.loads(data.pop("stats_json") or "{}")
         return data
+
+    def mark_discovery_run_running(self, run_id: str) -> None:
+        """Reopen a failed run before executing its remaining checkpoints."""
+        with self._lock, self._get_connection() as conn:
+            conn.execute(
+                """UPDATE discovery_runs
+                   SET status = 'running', finished_at = NULL, error_summary = NULL
+                   WHERE id = ?""",
+                (run_id,),
+            )
+            conn.commit()
+
+    def get_run_stages(self, run_id: str) -> dict[str, dict[str, Any]]:
+        """Return persisted checkpoints keyed by stage name."""
+        import json
+
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """SELECT * FROM discovery_run_stages
+                   WHERE run_id = ? ORDER BY stage""",
+                (run_id,),
+            ).fetchall()
+        stages: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            data = dict(row)
+            data["cursor"] = json.loads(data.pop("cursor_json") or "{}")
+            data["stats"] = json.loads(data.pop("stats_json") or "{}")
+            stages[data["stage"]] = data
+        return stages
+
+    def start_run_stage(self, run_id: str, stage: str) -> dict[str, Any]:
+        """Mark a stage as running and return its prior checkpoint state."""
+        import json
+
+        if stage not in RUN_STAGES:
+            raise ValueError(f"Invalid discovery run stage: {stage}")
+        now = self._now()
+        with self._lock, self._get_connection() as conn:
+            conn.execute(
+                """INSERT OR IGNORE INTO discovery_run_stages
+                   (run_id, stage, status, started_at, updated_at)
+                   VALUES (?, ?, 'running', ?, ?)""",
+                (run_id, stage, now, now),
+            )
+            conn.execute(
+                """UPDATE discovery_run_stages
+                   SET status = 'running', finished_at = NULL,
+                       error_summary = NULL, updated_at = ?
+                   WHERE run_id = ? AND stage = ?
+                     AND status NOT IN ('succeeded', 'partial', 'skipped')""",
+                (now, run_id, stage),
+            )
+            row = conn.execute(
+                """SELECT * FROM discovery_run_stages
+                   WHERE run_id = ? AND stage = ?""",
+                (run_id, stage),
+            ).fetchone()
+            conn.commit()
+        data = dict(row)
+        data["cursor"] = json.loads(data.pop("cursor_json") or "{}")
+        data["stats"] = json.loads(data.pop("stats_json") or "{}")
+        return data
+
+    def checkpoint_run_stage(
+        self,
+        run_id: str,
+        stage: str,
+        stats: dict[str, Any],
+        run_stats: dict[str, Any],
+        cursor: dict[str, Any] | None = None,
+    ) -> None:
+        """Persist work completed inside a long-running stage."""
+        import json
+
+        now = self._now()
+        with self._lock, self._get_connection() as conn:
+            if cursor is None:
+                conn.execute(
+                    """UPDATE discovery_run_stages
+                       SET stats_json = ?, updated_at = ?
+                       WHERE run_id = ? AND stage = ?""",
+                    (json.dumps(stats, sort_keys=True), now, run_id, stage),
+                )
+            else:
+                conn.execute(
+                    """UPDATE discovery_run_stages
+                       SET stats_json = ?, cursor_json = ?, updated_at = ?
+                       WHERE run_id = ? AND stage = ?""",
+                    (
+                        json.dumps(stats, sort_keys=True),
+                        json.dumps(cursor, sort_keys=True),
+                        now,
+                        run_id,
+                        stage,
+                    ),
+                )
+            conn.execute(
+                "UPDATE discovery_runs SET stats_json = ? WHERE id = ?",
+                (json.dumps(run_stats, sort_keys=True), run_id),
+            )
+            conn.commit()
+
+    def finish_run_stage(
+        self,
+        run_id: str,
+        stage: str,
+        status: str,
+        stats: dict[str, Any],
+        run_stats: dict[str, Any],
+        cursor: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Record a completed stage and its resumable output."""
+        import json
+
+        if stage not in RUN_STAGES:
+            raise ValueError(f"Invalid discovery run stage: {stage}")
+        if status not in {"succeeded", "partial", "failed", "skipped"}:
+            raise ValueError(f"Invalid discovery run stage status: {status}")
+        now = self._now()
+        with self._lock, self._get_connection() as conn:
+            conn.execute(
+                """UPDATE discovery_run_stages
+                   SET status = ?, cursor_json = ?, stats_json = ?,
+                       finished_at = ?, updated_at = ?, error_summary = ?
+                   WHERE run_id = ? AND stage = ?""",
+                (
+                    status,
+                    json.dumps(cursor or {}, sort_keys=True),
+                    json.dumps(stats, sort_keys=True),
+                    now,
+                    now,
+                    error,
+                    run_id,
+                    stage,
+                ),
+            )
+            conn.execute(
+                "UPDATE discovery_runs SET stats_json = ? WHERE id = ?",
+                (json.dumps(run_stats, sort_keys=True), run_id),
+            )
+            conn.commit()
 
     def register_awesome_source(
         self,
@@ -283,6 +429,21 @@ class SqliteStore:
                 (self._now(), limit),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def get_awesome_sources_by_ids(
+        self, source_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        """Load sources in the exact order recorded by a discovery run."""
+        if not source_ids:
+            return []
+        placeholders = ",".join("?" for _ in source_ids)
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM awesome_sources WHERE id IN ({placeholders})",
+                tuple(source_ids),
+            ).fetchall()
+        by_id = {row["id"]: dict(row) for row in rows}
+        return [by_id[source_id] for source_id in source_ids if source_id in by_id]
 
     def save_document_revision(
         self,
@@ -418,7 +579,10 @@ class SqliteStore:
             conn.commit()
 
     def get_unparsed_revisions(
-        self, limit: int = 100, include_parsed: bool = False
+        self,
+        limit: int = 100,
+        include_parsed: bool = False,
+        source_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         parse_filter = (
             "d.parse_status IN ('pending', 'parsed') "
@@ -426,17 +590,61 @@ class SqliteStore:
             if include_parsed
             else "d.parse_status = 'pending' AND r.parse_status = 'pending'"
         )
+        source_filter = ""
+        params: list[Any] = []
+        if source_ids is not None:
+            if not source_ids:
+                return []
+            placeholders = ",".join("?" for _ in source_ids)
+            source_filter = f" AND d.source_id IN ({placeholders})"
+            params.extend(source_ids)
+        params.append(limit)
         with self._get_connection() as conn:
             rows = conn.execute(
                 f"""SELECT d.source_id, d.path, r.id AS revision_id,
                           r.content_sha256, r.content_path, r.commit_sha
                    FROM source_documents d
                    JOIN source_document_revisions r ON r.id = d.current_revision_id
-                   WHERE {parse_filter}
+                   WHERE {parse_filter}{source_filter}
                    ORDER BY r.fetched_at, d.source_id, d.path LIMIT ?""",
-                (limit,),
+                tuple(params),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def count_source_entries_for_run(self, run_id: str) -> int:
+        with self._get_connection() as conn:
+            return int(conn.execute(
+                "SELECT COUNT(*) FROM source_entries WHERE discovery_run_id = ?",
+                (run_id,),
+            ).fetchone()[0])
+
+    def count_run_keyword_candidates(self, run_id: str) -> int:
+        with self._get_connection() as conn:
+            return int(conn.execute(
+                """SELECT COUNT(DISTINCT keyword_id) FROM keyword_evidence
+                   WHERE discovery_run_id = ?""",
+                (run_id,),
+            ).fetchone()[0])
+
+    def get_run_keyword_terms(self, run_id: str) -> list[str]:
+        """Return distinct mined terms attributed to a discovery run."""
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """SELECT DISTINCT k.normalized_term
+                   FROM keyword_terms k
+                   JOIN keyword_evidence e ON e.keyword_id = k.id
+                   WHERE e.discovery_run_id = ?
+                   ORDER BY k.normalized_term""",
+                (run_id,),
+            ).fetchall()
+        return [row["normalized_term"] for row in rows]
+
+    def count_created_keyword_jobs_for_run(self, run_id: str) -> int:
+        with self._get_connection() as conn:
+            return int(conn.execute(
+                "SELECT COUNT(*) FROM keyword_search_jobs WHERE created_run_id = ?",
+                (run_id,),
+            ).fetchone()[0])
 
     def mark_revision_parsed(self, revision_id: str, status: str = "parsed") -> None:
         if status not in {"parsed", "failed", "skipped"}:
@@ -1299,7 +1507,7 @@ class SqliteStore:
             d = dict(row)
             try:
                 d["cve_ids"] = _json.loads(d.get("cve_ids") or "[]")
-            except Exception:
+            except (TypeError, ValueError):
                 d["cve_ids"] = []
             out.append(d)
         return out

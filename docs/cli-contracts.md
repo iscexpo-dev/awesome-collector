@@ -32,8 +32,9 @@ awesome sync [--github-token TOKEN] [--dry-run] [--resume]
 
 Runs prior eligible keyword jobs, source discovery/fetch/parse/mining, and then
 the legacy collection flow. `--dry-run` performs no persistence or searches.
-`--resume` reuses the newest interrupted discovery run number and re-executes
-stages idempotently; it does not restore per-stage checkpoints.
+`--resume` reuses the newest interrupted (`running`/`failed`) discovery run
+number and restores its per-stage checkpoints: completed stages are skipped
+and interrupted stages continue from their persisted cursor idempotently.
 
 ### `awesome sources discover`
 

@@ -88,8 +88,9 @@ new discovery, source fetch/parse/enrichment, keyword scoring, next-run job
 creation, metrics, idempotent repeated processing, and `--resume` of the newest
 interrupted run.
 
-**Remaining:** resume re-executes stages rather than restoring fine-grained
-checkpoints.
+**Remaining:** none required for this phase. Resume restores per-stage
+checkpoints (migration `0002`): completed stages are skipped and interrupted
+stages continue from their persisted cursor idempotently.
 
 ### Phase 7 — Workflows and operations
 
