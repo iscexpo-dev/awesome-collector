@@ -1,0 +1,25 @@
+# Generic words that should not be promoted as technical keyword candidates.
+awesome
+list
+lists
+resources
+resource
+collection
+collections
+repository
+repositories
+project
+projects
+software
+tool
+tools
+library
+libraries
+framework
+frameworks
+click
+here
+more
+other
+misc
+miscellaneous

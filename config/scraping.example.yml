@@ -1,0 +1,27 @@
+# Runtime scraping settings are loaded from source-discovery.yml.
+# This file is a copyable reference for the currently supported fields.
+source_discovery:
+  markdown_paths:
+    - README*.md
+    - README*.mdx
+    - docs/*.md
+    - docs/*.mdx
+    - lists/*.md
+    - lists/*.mdx
+  limits:
+    max_sources_per_run: 5
+    max_files_per_source: 20
+    max_file_bytes: 1000000
+    max_total_bytes_per_source: 5000000
+    max_total_bytes_per_run: 20000000
+    max_cache_bytes: 100000000
+    request_timeout_seconds: 30
+    # Bounded cross-source fetch workers (1 = serial, hard cap 16).
+    max_concurrency: 1
+    min_confidence: 0.70
+    max_search_pages: 2
+    max_failure_count: 5
+    rescan_interval_days: 7
+    readme_validation_enabled: true
+    readme_min_score: 0.50
+    readme_max_bytes: 1000000

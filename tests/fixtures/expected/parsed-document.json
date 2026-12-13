@@ -1,0 +1,32 @@
+{
+  "source_id": "github:example/awesome-ai",
+  "path": "README-complex.md",
+  "expected_repository_ids": [
+    "github:example/vector-engine",
+    "github:example/embedding-toolkit",
+    "github:example/rag-pipeline",
+    "github:example/agent-framework",
+    "github:example/browser-automation",
+    "github:example/inference-runtime",
+    "github:example/synthetic-data-lab",
+    "github:example/knowledge-graph-toolkit",
+    "github:example/model-serving",
+    "github:example/readme-template"
+  ],
+  "expected_duplicate_occurrences": {
+    "github:example/vector-engine": 2
+  },
+  "must_not_include": [
+    "github:not-a-real-project/awesome-injected"
+  ],
+  "expected_heading_paths": [
+    ["Machine Learning", "Vector Databases"],
+    ["Machine Learning", "Retrieval Augmented Generation"],
+    ["AI Agents"]
+  ],
+  "notes": [
+    "The expected set includes the generic Click Here repository as a repository link; keyword ranking should filter its generic anchor text.",
+    "The fenced code URL must be ignored.",
+    "The duplicate Vector Engine occurrence must remain separately attributable."
+  ]
+}

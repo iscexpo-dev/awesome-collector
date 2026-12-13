@@ -1,0 +1,143 @@
+{
+  "name": "awesome-collector-implementation-pack",
+  "target_repository": "https://github.com/nrelab/awesome-collector",
+  "kind": "additive-specification-overlay",
+  "file_count": 27,
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "bytes": 9058,
+      "sha256": "02d215974d2d8d1ad802b0abffc37d4e340de23b6a16fb4e0f8475596cab71a7"
+    },
+    {
+      "path": "MASTER_IMPLEMENTATION_PROMPT.md",
+      "bytes": 10007,
+      "sha256": "3aa226185c8138cfb1bd70af5765698eff5bdac04a07fe7f392ed9a0d0412ecf"
+    },
+    {
+      "path": "PLAN.md",
+      "bytes": 10271,
+      "sha256": "f4eb3c4b5b4548db945db814239608b6c957a6fe6eae177852dc8f5f6ba727ca"
+    },
+    {
+      "path": "README.md",
+      "bytes": 3430,
+      "sha256": "afdb43d9631e02e3e6c8a6f115b7da8ee81559984fe834a961ba606f59c9272b"
+    },
+    {
+      "path": "TODO.md",
+      "bytes": 4703,
+      "sha256": "ac8aa41d3664f602b471aa0d588c2d5cdb2485a800bc98ba1dbe0c8f6ceb9c1c"
+    },
+    {
+      "path": "config/keyword-discovery.example.yml",
+      "bytes": 1236,
+      "sha256": "8d6cd0f5e68fc62788fc9d2b5878752a3b5057d88f8062ad2788ed84b2c02f42"
+    },
+    {
+      "path": "config/keyword-stopwords.example.txt",
+      "bytes": 279,
+      "sha256": "7ec4cc7b530e7783a7e36582ad6adb3b9ce41ea6c13bd193d5454667e594eb18"
+    },
+    {
+      "path": "config/keyword-stopwords.txt",
+      "bytes": 279,
+      "sha256": "7ec4cc7b530e7783a7e36582ad6adb3b9ce41ea6c13bd193d5454667e594eb18"
+    },
+    {
+      "path": "config/scraping.example.yml",
+      "bytes": 1013,
+      "sha256": "b3f122cd52968b56879548481b973a252ae4377d95f3ff9cb2a26cb2332e2042"
+    },
+    {
+      "path": "config/source-discovery.example.yml",
+      "bytes": 608,
+      "sha256": "deadc32724674a4644f4daa40f6a6ac9f3e949ec520bb7ae2ed1216078434c21"
+    },
+    {
+      "path": "docs/acceptance-criteria.md",
+      "bytes": 4045,
+      "sha256": "ea2658b417a58edb48b66476bacbbb2099549a90973e36f362398c6bcc0eee49"
+    },
+    {
+      "path": "docs/architecture.md",
+      "bytes": 4651,
+      "sha256": "d8d0f9f0a97bf9d5cff4523913a1e161054efeaa76a25a1eb4be816f12cbdfa7"
+    },
+    {
+      "path": "docs/cli-contracts.md",
+      "bytes": 4999,
+      "sha256": "f05542618737d4b107b547afbfae4ac6dfce891abff282192478b39d27f1736e"
+    },
+    {
+      "path": "docs/data-model.md",
+      "bytes": 4186,
+      "sha256": "36d2a28cee28ab7bf5aca556b6eb5715994cb4201d51e47a980e645b312b44e3"
+    },
+    {
+      "path": "docs/implementation-audit-template.md",
+      "bytes": 857,
+      "sha256": "882c13ba8c94e403b1dc017579bb2fc2ef62a132998b2b1aa92689fcdd7e79b9"
+    },
+    {
+      "path": "docs/keyword-intelligence.md",
+      "bytes": 3711,
+      "sha256": "dc3c54b247bd76062c5ff1f7413776652d569e3544c007c96a71a30946d34a92"
+    },
+    {
+      "path": "docs/markdown-parser.md",
+      "bytes": 3618,
+      "sha256": "aec85139dcd6d5327c306779d5a8411ade66268cee3164c0a72689bde45ab1e4"
+    },
+    {
+      "path": "docs/operations.md",
+      "bytes": 3269,
+      "sha256": "f373447afacd67114b4bbbb41ee07aa1ac8398fcea10d1ef87c8ec1a41302963"
+    },
+    {
+      "path": "docs/passive-discovery.md",
+      "bytes": 3359,
+      "sha256": "ed73e8dff5a528d8a66464c0675b2c2d373d094d8c4ba8ced6a48e78bea437e8"
+    },
+    {
+      "path": "docs/source-discovery.md",
+      "bytes": 3989,
+      "sha256": "6783cbe5b5faa61d92c14af77b2ebf873fc62a8e76fd77e51970787d9c8455be"
+    },
+    {
+      "path": "migrations/0002_awesome_intelligence.sql",
+      "bytes": 10768,
+      "sha256": "5fe7f27e431f44dd3ef4019b22f59614ec8ade4deb309fc0ebb8b670d1eaf99f"
+    },
+    {
+      "path": "tests/fixtures/README.md",
+      "bytes": 756,
+      "sha256": "cca8ea2421a7532d202ca406e7a6b837eb53801a3ad26427940a21e01afe115e"
+    },
+    {
+      "path": "tests/fixtures/awesome_lists/README-complex.md",
+      "bytes": 1931,
+      "sha256": "97e84dbaa1bff8bd0d5cdf8d28702f92f1025e8d9ab3578e26d5b7e56ff3a9c4"
+    },
+    {
+      "path": "tests/fixtures/expected/keyword-evidence.json",
+      "bytes": 730,
+      "sha256": "e6f3f58336548f151ae83d1827f43b2c988fe6bb5b6817bc63b3389e5432c537"
+    },
+    {
+      "path": "tests/fixtures/expected/parsed-document.json",
+      "bytes": 1110,
+      "sha256": "2e2f90c98783fefed90929d1c7ed411d67320b548224b4fcae2271b4de0afbfe"
+    },
+    {
+      "path": "tests/fixtures/github/search-awesome.json",
+      "bytes": 1376,
+      "sha256": "14d741a55ffae14e63549083e5ea8f705c2d04ac4a974ed00d2e562b992c4cf6"
+    },
+    {
+      "path": "tests/fixtures/github/tree.json",
+      "bytes": 674,
+      "sha256": "4fba25a5a00373d2087a183d357196e54d1ac06c9482ce26eb62459818b0bf4a"
+    }
+  ]
+}

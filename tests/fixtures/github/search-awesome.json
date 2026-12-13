@@ -1,0 +1,45 @@
+{
+  "total_count": 3,
+  "incomplete_results": false,
+  "items": [
+    {
+      "id": 1001,
+      "full_name": "example/awesome-ai",
+      "name": "awesome-ai",
+      "owner": {"login": "example"},
+      "html_url": "https://github.com/example/awesome-ai",
+      "description": "Curated list of AI tools, libraries, and resources",
+      "default_branch": "main",
+      "topics": ["awesome-list", "ai", "machine-learning"],
+      "language": "Python",
+      "archived": false,
+      "stargazers_count": 4200
+    },
+    {
+      "id": 1002,
+      "full_name": "example/awesome-security",
+      "name": "awesome-security",
+      "owner": {"login": "example"},
+      "html_url": "https://github.com/example/awesome-security",
+      "description": "A curated collection of security resources",
+      "default_branch": "trunk",
+      "topics": ["awesome", "security"],
+      "language": "Markdown",
+      "archived": false,
+      "stargazers_count": 2100
+    },
+    {
+      "id": 1003,
+      "full_name": "example/ai-service",
+      "name": "ai-service",
+      "owner": {"login": "example"},
+      "html_url": "https://github.com/example/ai-service",
+      "description": "An AI inference microservice, not a curated list",
+      "default_branch": "main",
+      "topics": ["ai", "inference"],
+      "language": "Go",
+      "archived": false,
+      "stargazers_count": 900
+    }
+  ]
+}

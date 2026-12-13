@@ -1,0 +1,25 @@
+{
+  "source_id": "github:example/awesome-ai",
+  "candidate_terms_expected_in_evidence": [
+    "vector databases",
+    "retrieval augmented generation",
+    "ai agents",
+    "model inference",
+    "synthetic data",
+    "knowledge graph"
+  ],
+  "generic_terms_not_to_promote": [
+    "click here",
+    "resources",
+    "project",
+    "awesome fake term extractor"
+  ],
+  "code_only_terms_not_to_promote": [
+    "awesome injected"
+  ],
+  "notes": [
+    "These are fixture-level expectations, not a mandatory stemming/lemmatization policy.",
+    "Phrase extraction must preserve the original display form and evidence text.",
+    "A single source is not sufficient for automatic approval under the default qualification policy."
+  ]
+}
