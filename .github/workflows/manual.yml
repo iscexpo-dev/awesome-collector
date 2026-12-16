@@ -35,6 +35,7 @@ on:
           - rebuild
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: awesome-collector-state
@@ -50,6 +51,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Restore operational database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/restore-database.sh
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -85,10 +91,24 @@ jobs:
         run: |
           python -m src.main validate
 
+      - name: Save operational database
+        uses: actions/upload-artifact@v4
+        with:
+          name: awesome-sqlite
+          path: data/database/awesome.sqlite
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Remove superseded database artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/prune-database-artifacts.sh
+
       - name: Commit changes
         run: |
           git config user.name "awesome-collector[bot]"
           git config user.email "awesome-collector[bot]@users.noreply.github.com"
+          git rm -f --cached --ignore-unmatch data/database/awesome.sqlite
           git add data docs
           if git diff --cached --quiet; then
             echo "No changes"

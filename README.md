@@ -67,10 +67,11 @@ Awesome source, document revision, entry, keyword, queue, and search-result
 tables; migration `0002` adds per-stage resume checkpoints so
 `awesome sync --resume` skips completed stages. SQLite is the operational
 source of truth at `data/database/awesome.sqlite`; Markdown cache bodies are
-derived artifacts.
-The daily, weekly, and manual Actions workflows serialize writes and commit
-the database/cache alongside existing `data/` and `docs/` outputs so queue
-state survives independent workflow runs.
+derived artifacts. The daily, weekly, and manual Actions workflows serialize
+writes and preserve the database as a GitHub Actions artifact, avoiding
+GitHub's 100 MB file limit. Each run restores the latest database artifact and
+replaces older copies; generated data and docs remain committed to the
+repository.
 
 The manual `rebuild` mode is non-destructive: it runs sync, scoring, and index
 generation without deleting the database or historical records.

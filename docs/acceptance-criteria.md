@@ -120,15 +120,16 @@ called out explicitly rather than hidden by a completion claim.
 
 - [x] Daily, weekly, and manual workflows share a non-cancelling concurrency
   group.
-- [x] The SQLite database is unignored for workflow commits, and Markdown cache
-  is included in existing `git add data docs` persistence.
+- [x] The SQLite database is restored from and saved to a GitHub Actions
+  artifact, while generated data/docs remain committed and the database is
+  removed from the Git index before workflow commits.
 - [x] Manual rebuild mode no longer deletes live database/history.
 - [x] Daily workflow summary includes the pipeline JSON metrics.
 - [x] Latest-run reports include API calls, transport/job retries, remaining
   rate limit when supplied, and budget-exhausted counters.
 - [x] An automated SQLite online backup/restore test confirms queue state
-  survives, and workflow configuration is tested to commit `data`/`docs` under
-  the shared concurrency group.
+  survives, and workflow configuration is tested to preserve database state
+  through artifacts under the shared concurrency group.
 
 ## Release status
 

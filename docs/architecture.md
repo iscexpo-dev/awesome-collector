@@ -40,8 +40,9 @@ after the run-start snapshot cannot execute until a later invocation.
 The SQLite database is the operational source of truth at
 `data/database/awesome.sqlite`. Bodies are content-addressed in
 `data/cache/markdown` and bounded by configuration. Workflow concurrency
-serializes state writers; Actions commits the database/cache along with existing
-data outputs so state survives separate runs.
+serializes state writers; Actions artifacts carry the database between runs,
+while generated data outputs are committed to the repository. This keeps the
+operational database out of Git history and below GitHub's file-size limit.
 
 ## Limits and failure recovery
 

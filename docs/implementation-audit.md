@@ -68,7 +68,8 @@
   functions, existing repository/category/source tables, scores, and exports.
 - Store source/keyword state in new SQLite tables; keep fetched Markdown in a
   content-addressed cache beneath `data/cache/markdown`.
-- Continue committing `data/` as the durable workflow strategy; serialize all
+- Keep generated `data/` outputs committed, store the operational database in
+  a GitHub Actions artifact to avoid Git's file-size limit, and serialize all
   state-mutating workflows with a shared concurrency group.
 - Source discovery results are candidates, not confirmations. Recursive links
   are not promoted to Awesome sources without separate classification

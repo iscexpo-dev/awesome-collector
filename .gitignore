@@ -4,10 +4,6 @@ data/repositories/
 data/daily/
 data/awesome-lists/
 data/index.json
-# Persist the operational discovery queue across Actions runs.
-!data/database/
-data/database/*
-!data/database/awesome.sqlite
 
 # Python
 __pycache__/

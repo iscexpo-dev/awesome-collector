@@ -1459,7 +1459,8 @@ def test_database_backup_and_restore_preserves_queue_state(tmp_path):
 
 def test_workflows_persist_database_and_serialize_state():
     gitignore = (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8")
-    assert "!data/database/awesome.sqlite" in gitignore
+    assert "data/database/" in gitignore
+    assert "!data/database/awesome.sqlite" not in gitignore
 
     for name in ("daily.yml", "weekly-maintenance.yml", "manual.yml"):
         workflow = (PROJECT_ROOT / ".github" / "workflows" / name).read_text(
@@ -1468,12 +1469,25 @@ def test_workflows_persist_database_and_serialize_state():
         assert "group: awesome-collector-state" in workflow
         assert "cancel-in-progress: false" in workflow
         assert "git add data docs" in workflow
+        assert "bash .github/scripts/restore-database.sh" in workflow
+        assert "actions/upload-artifact@v4" in workflow
+        assert "name: awesome-sqlite" in workflow
+        assert (
+            "git rm -f --cached --ignore-unmatch data/database/awesome.sqlite"
+            in workflow
+        )
 
     daily = (PROJECT_ROOT / ".github" / "workflows" / "daily.yml").read_text(
         encoding="utf-8"
     )
     assert "python -m src.main sync" in daily
     assert "GITHUB_STEP_SUMMARY" in daily
+
+    restore_script = (
+        PROJECT_ROOT / ".github" / "scripts" / "restore-database.sh"
+    ).read_text(encoding="utf-8")
+    assert "gh run download" in restore_script
+    assert "checked-in bootstrap database" in restore_script
 
 
 def test_per_keyword_cooldown_gates_requalification(tmp_path):

@@ -3,10 +3,17 @@
 ## Durable state
 
 The operational database is `data/database/awesome.sqlite`; fetched bodies are
-under `data/cache/markdown`. Both are committed by existing workflow steps via
-`git add data docs`. `.gitignore` explicitly permits the SQLite file while
-continuing to ignore other runtime data. Artifacts are not the queue's source
-of truth.
+under `data/cache/markdown`. The three Actions workflows restore the latest
+`awesome-sqlite` artifact before collection and upload the updated database
+after validation. Older database artifacts are deleted after the replacement
+is uploaded, so the latest database remains the durable queue state without
+accumulating copies or exceeding GitHub's 100 MB Git file limit. The current
+artifact is retained for up to 90 days. The first run uses the checked-in
+database as a bootstrap if no artifact exists.
+
+Generated data and documentation continue to be committed with
+`git add data docs`; the ignored operational database is explicitly removed
+from the Git index before each workflow commit.
 
 All three state-mutating workflows use the shared
 `awesome-collector-state` concurrency group with `cancel-in-progress: false`.
@@ -59,8 +66,8 @@ source.close()
 Check a backup with `PRAGMA integrity_check` and `PRAGMA foreign_key_check`.
 Exercise restores and migrations on the copy, never on the only database.
 The test suite exercises this online backup/restore flow and confirms queued
-jobs remain eligible on the restored copy. Workflows do not create a separate
-backup artifact; the committed SQLite database is the durable state.
+jobs remain eligible on the restored copy. The latest Actions database artifact
+is the durable workflow state, not a historical backup.
 
 ## Coverage
 
