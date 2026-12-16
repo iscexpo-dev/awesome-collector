@@ -1,26 +1,20 @@
 import time
-from dataclasses import dataclass, field
-from typing import Optional
 
 from src.github.client import GitHubClient
-from src.models import Repository
-from src.normalize.urls import normalize_url, repository_id_from_url, repository_id
-from src.parser.markdown import find_repository_references, parse_awesome_list
-from src.parser.categories import categorize_by_keywords, categorize_by_language, categorize_by_topics
-from src.parser.links import is_awesome_list_repo, extract_awesome_list_metadata
+from src.normalize.urls import repository_id
 
 
 class DiscoveryEngine:
-    def __init__(self, client: GitHubClient, config: Optional[dict] = None):
+    def __init__(self, client: GitHubClient, config: dict | None = None):
         self.client = client
         self.config = config or {}
         self._discovered_repos: dict[str, dict] = {}
 
     def discover_awesome_lists(
-        self, queries: Optional[list[str]] = None, per_page: int = 100
+        self, queries: list[str] | None = None, per_page: int = 100
     ) -> list[dict]:
-        from src.discovery.github_search import GithubSearcher
         from src.discovery.awesome_lists import AwesomeListDiscoverer
+        from src.discovery.github_search import GithubSearcher
 
         searcher = GithubSearcher(self.client)
         discoverer = AwesomeListDiscoverer(self.client)
@@ -39,14 +33,17 @@ class DiscoveryEngine:
         return awesome_lists
 
     def discover_from_awesome_list(
-        self, owner: str, repo: str, markdown: Optional[str] = None
+        self, owner: str, repo: str, markdown: str | None = None
     ) -> list[dict]:
-        return self.client.discover_from_awesome_list(owner, repo, markdown)
+        from src.discovery.awesome_lists import AwesomeListDiscoverer
+
+        discoverer = AwesomeListDiscoverer(self.client)
+        return discoverer.discover_from_awesome_list(owner, repo, markdown)
 
     def discover_all(
         self,
-        awesome_patterns: Optional[list[str]] = None,
-        topics: Optional[list[str]] = None,
+        awesome_patterns: list[str] | None = None,
+        topics: list[str] | None = None,
         per_page: int = 100,
     ) -> list[dict]:
         from src.discovery.github_search import GithubSearcher

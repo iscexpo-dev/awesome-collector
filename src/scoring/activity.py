@@ -1,12 +1,11 @@
-import time
-from typing import Optional
+from datetime import UTC
 
-from src.models import Repository
 from src.github.client import GitHubClient
+from src.models import Repository
 
 
 class ActivityTracker:
-    def __init__(self, client: Optional[GitHubClient] = None):
+    def __init__(self, client: GitHubClient | None = None):
         self.client = client
 
     def get_activity(self, repo: Repository) -> dict:
@@ -31,13 +30,15 @@ class ActivityTracker:
                 "last_push_days": self._days_since(last_push) if last_push else None,
                 "release_days": self._days_since(releases[0].get("published_at")) if releases else None,
             }
-        except Exception:
+        except Exception:  # noqa: BLE001 - fall back to estimate on any API/shape failure
             return self._estimate_activity(repo)
 
     def get_push_health(self, repo: Repository) -> dict:
         pushed_at = repo.pushed_at
         if pushed_at:
             days = self._days_since(pushed_at)
+            if days is None:
+                return {"status": "UNKNOWN", "last_push_days": None, "last_push": pushed_at}
             if days <= 7:
                 status = "ACTIVE"
             elif days <= 30:
@@ -61,17 +62,17 @@ class ActivityTracker:
         }
 
     @staticmethod
-    def _days_since(date_str: Optional[str]) -> Optional[int]:
+    def _days_since(date_str: str | None) -> int | None:
         if not date_str:
             return None
         try:
-            from datetime import datetime, timezone
-            dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
-            return (datetime.now(timezone.utc) - dt).days
-        except Exception:
+            from datetime import datetime
+            dt = datetime.fromisoformat(date_str)
+            return (datetime.now(UTC) - dt).days
+        except (TypeError, ValueError, OverflowError):
             return None
 
     @staticmethod
     def _thirty_days_ago() -> str:
-        from datetime import datetime, timezone, timedelta
-        return (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        from datetime import datetime, timedelta
+        return (datetime.now(UTC) - timedelta(days=30)).isoformat()

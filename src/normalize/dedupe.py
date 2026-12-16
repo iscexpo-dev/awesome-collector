@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Optional
 
 from src.models import Repository
 from src.normalize.urls import normalize_url
@@ -14,7 +13,7 @@ class DuplicateMatch:
 
 def dedupe_repositories(
     repos: list[Repository],
-    match_fields: Optional[list[str]] = None,
+    match_fields: list[str] | None = None,
 ) -> tuple[list[Repository], list[DuplicateMatch]]:
     if match_fields is None:
         match_fields = ["id"]

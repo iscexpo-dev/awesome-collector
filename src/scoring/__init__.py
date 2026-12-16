@@ -1,27 +1,31 @@
-from typing import Optional
-
 from src.github.client import GitHubClient
 from src.models import Repository
+from src.scoring.activity import ActivityTracker
 from src.scoring.quality import (
-    calculate_popularity_score, calculate_activity_score,
-    calculate_maintenance_score, calculate_community_score,
+    calculate_activity_score,
+    calculate_community_score,
+    calculate_maintenance_score,
+    calculate_popularity_score,
 )
 from src.scoring.security import (
-    calculate_security_score, calculate_license_score,
-    check_security_policy, check_vulnerability_tool,
-    check_copilot, check_dependabot, health_status,
+    calculate_license_score,
+    calculate_security_score,
+    check_copilot,
+    check_dependabot,
+    check_security_policy,
+    check_vulnerability_tool,
+    health_status,
 )
-from src.scoring.activity import ActivityTracker
 
 
 class ScoringEngine:
-    def __init__(self, client: Optional[GitHubClient] = None):
+    def __init__(self, client: GitHubClient | None = None):
         self.activity_tracker = ActivityTracker(client)
 
     def score_repository(
         self,
         repo: Repository,
-        weights: Optional[dict[str, float]] = None,
+        weights: dict[str, float] | None = None,
     ) -> dict[str, float]:
         weights = weights or {
             "popularity": 0.20, "activity": 0.20, "maintenance": 0.20,

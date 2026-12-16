@@ -1,6 +1,5 @@
 import re
 from urllib.parse import urlparse
-from typing import Optional
 
 from src.normalize.urls import normalize_url, repository_id_from_url
 
@@ -47,14 +46,14 @@ def extract_section_headings(markdown: str) -> list[tuple[str, int]]:
 
 def extract_repo_info_from_link(
     link_text: str, link_url: str
-) -> Optional[tuple[str, str]]:
+) -> tuple[str, str] | None:
     repo_id = _parse_github_url(link_url)
     if repo_id:
         return (link_text.strip(), repo_id)
     return None
 
 
-def _parse_github_url(url: str) -> Optional[str]:
+def _parse_github_url(url: str) -> str | None:
     url = url.strip()
     if url.startswith("github:"):
         return repository_id_from_url(f"https://github.com/{url[len('github:'):]}")

@@ -1,9 +1,8 @@
 import time
-from dataclasses import dataclass, field
-from typing import Optional
+
+import httpx
 
 from src.github.client import GitHubClient
-from src.models import Repository
 
 
 class TopicDiscoverer:
@@ -17,10 +16,9 @@ class TopicDiscoverer:
         results = []
         try:
             data = self.client.search_repositories(query=f"topic:{topic}", per_page=per_page)
-            for item in data.get("items", []):
-                results.append(item)
+            results.extend(data.get("items", []))
             time.sleep(0.5)
-        except Exception as e:
+        except (httpx.HTTPError, RuntimeError, ValueError) as e:
             print(f"Topic discovery failed for {topic}: {e}")
         self._topic_cache[topic] = results
         return results
@@ -47,5 +45,5 @@ class TopicDiscoverer:
         try:
             data = self.client.get("/search/topics", params={"query": "awesome"})
             return [t.get("name", "") for t in data.get("items", [])]
-        except Exception:
+        except (httpx.HTTPError, RuntimeError, ValueError):
             return awesome_keywords

@@ -421,8 +421,8 @@ class CLICommands:
             policy = (sources.get("incremental") or {}).get("refresh_policy")
             if isinstance(policy, dict) and policy:
                 return {str(k): int(v) for k, v in policy.items()}
-        except Exception:
-            pass
+        except Exception:  # noqa: BLE001 - fall back to defaults on any config error
+            return dict(DEFAULT_REFRESH_POLICY)
         return dict(DEFAULT_REFRESH_POLICY)
 
     def refresh(
@@ -485,7 +485,7 @@ class CLICommands:
                         if fresh.sources:
                             self.sqlite_store.save_sources(fresh.id, fresh.sources)
                     updated += 1
-                except Exception:
+                except Exception:  # noqa: BLE001 - one bad repo must not abort the refresh
                     failed += 1
 
             return {

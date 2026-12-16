@@ -1,4 +1,3 @@
-from typing import Optional
 
 from src.models import Repository
 
@@ -63,7 +62,7 @@ def calculate_activity_score(
 def calculate_maintenance_score(
     has_readme: bool,
     has_license: bool,
-    issue_response_days: Optional[int],
+    issue_response_days: int | None,
     last_commit_days: int,
 ) -> float:
     readme_score = 100 if has_readme else 0

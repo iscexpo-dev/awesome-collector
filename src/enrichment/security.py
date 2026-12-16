@@ -307,7 +307,7 @@ class SecurityEnricher:
                 findings.extend(found)
             except ProviderError as exc:
                 errors.append(str(exc))
-            except Exception as exc:  # provider bug must not kill the run
+            except Exception as exc:  # noqa: BLE001 - provider bug must not kill the run
                 errors.append(f"{pname}: unexpected error: {exc}")
 
         deduped = self._dedupe(findings)
@@ -338,6 +338,6 @@ def decode_readme_content(payload: dict) -> str:
     if content:
         try:
             return base64.b64decode(content).decode("utf-8", errors="replace")
-        except Exception:
-            pass
+        except (TypeError, ValueError):
+            return ""
     return ""

@@ -1,8 +1,11 @@
 import time
 from dataclasses import dataclass, field
-from typing import Optional
+
+import httpx
 
 from src.github.client import GitHubClient
+
+_API_ERRORS = (httpx.HTTPError, RuntimeError, ValueError)
 
 
 @dataclass
@@ -25,7 +28,7 @@ class DiscoveryConfig:
 
 
 class AwesomeListDiscoverer:
-    def __init__(self, client: GitHubClient, config: Optional[DiscoveryConfig] = None):
+    def __init__(self, client: GitHubClient, config: DiscoveryConfig | None = None):
         self.client = client
         self.config = config or DiscoveryConfig()
         self._discovered_lists: set[str] = set()
@@ -44,7 +47,7 @@ class AwesomeListDiscoverer:
                         "repository": item,
                     })
                 time.sleep(0.5)
-            except Exception as e:
+            except _API_ERRORS as e:
                 print(f"Search query failed: {query}: {e}")
         return results
 
@@ -62,7 +65,7 @@ class AwesomeListDiscoverer:
                         "repository": item,
                     })
                 time.sleep(0.5)
-            except Exception as e:
+            except _API_ERRORS as e:
                 print(f"Topic search failed: {topic}: {e}")
         return results
 
@@ -76,9 +79,9 @@ class AwesomeListDiscoverer:
             return True
         if "awesome-list" in topics:
             return True
-        if "awesome list" in description or "awesome repository" in description:
-            return True
-        return False
+        return (
+            "awesome list" in description or "awesome repository" in description
+        )
 
     def filter_awesome_lists(self, search_results: list[dict]) -> list[dict]:
         awesome_lists = []
@@ -95,19 +98,18 @@ class AwesomeListDiscoverer:
         return self.filter_awesome_lists(all_results)
 
     def discover_from_awesome_list(
-        self, owner: str, repo: str, markdown: Optional[str] = None
+        self, owner: str, repo: str, markdown: str | None = None
     ) -> list[dict]:
         from src.parser.markdown import find_repository_references, parse_awesome_list
 
         if markdown is None:
             try:
                 readme_data = self.client.get_readme(owner, repo)
-                content_url = readme_data.get("download_url", "")
-                import httpx
+                content_url = (readme_data or {}).get("download_url", "")
                 if content_url:
                     resp = httpx.get(content_url)
                     markdown = resp.text if resp.status_code == 200 else ""
-            except Exception:
+            except _API_ERRORS:
                 markdown = ""
 
         parse_awesome_list(markdown or "", source_repo=f"{owner}/{repo}")

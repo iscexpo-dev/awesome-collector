@@ -1,4 +1,3 @@
-from typing import Optional
 
 from src.models import Repository
 
@@ -44,7 +43,7 @@ def check_dependabot(repo: Repository) -> bool:
     return bool(repo.topics and "dependabot" in [t.lower() for t in repo.topics])
 
 
-def calculate_license_score(license_key: Optional[str]) -> int:
+def calculate_license_score(license_key: str | None) -> int:
     if not license_key:
         return 0
     license_lower = license_key.lower()
@@ -64,9 +63,9 @@ def calculate_license_score(license_key: Optional[str]) -> int:
 
 
 def health_status(
-    last_commit_days: Optional[int] = None,
-    release_days: Optional[int] = None,
-    contributors_90d: Optional[int] = None,
+    last_commit_days: int | None = None,
+    release_days: int | None = None,
+    contributors_90d: int | None = None,
     archived: bool = False,
 ) -> str:
     if archived:

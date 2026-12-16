@@ -2,6 +2,7 @@ import asyncio
 import random
 import threading
 import time
+from typing import cast
 
 
 class GitHubClient:
@@ -225,25 +226,31 @@ class GitHubClient:
     def get_readme(self, owner: str, repo: str) -> dict | None:
         try:
             return self.get(f"/repos/{owner}/{repo}/readme")
-        except Exception:
+        except (self._httpx.HTTPError, ValueError, RuntimeError):
             return None
 
     def get_license(self, owner: str, repo: str) -> dict | None:
         try:
             return self.get(f"/repos/{owner}/{repo}/license")
-        except Exception:
+        except (self._httpx.HTTPError, ValueError, RuntimeError):
             return None
 
     def get_contributors(self, owner: str, repo: str, per_page: int = 100) -> list[dict]:
-        return self.get(
-            f"/repos/{owner}/{repo}/contributors",
-            params={"per_page": per_page},
+        return cast(
+            list[dict],
+            self.get(
+                f"/repos/{owner}/{repo}/contributors",
+                params={"per_page": per_page},
+            ),
         )
 
     def get_releases(self, owner: str, repo: str, per_page: int = 100) -> list[dict]:
-        return self.get(
-            f"/repos/{owner}/{repo}/releases",
-            params={"per_page": per_page},
+        return cast(
+            list[dict],
+            self.get(
+                f"/repos/{owner}/{repo}/releases",
+                params={"per_page": per_page},
+            ),
         )
 
     def get_commits(
@@ -252,7 +259,10 @@ class GitHubClient:
         params: dict[str, object] = {"per_page": per_page}
         if since:
             params["since"] = since
-        return self.get(f"/repos/{owner}/{repo}/commits", params=params)
+        return cast(
+            list[dict],
+            self.get(f"/repos/{owner}/{repo}/commits", params=params),
+        )
 
     def get_rate_limit(self) -> dict:
         return self.get("/rate_limit")

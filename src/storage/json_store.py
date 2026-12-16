@@ -101,6 +101,6 @@ class JsonStore:
                     with open(f, "r", encoding="utf-8") as fh:
                         data = json.load(fh)
                         repos.append(Repository.from_dict(data))
-                except Exception:
-                    continue
+                except (OSError, ValueError, TypeError) as exc:
+                    print(f"Skipping unreadable repository file {f}: {exc}")
         return repos

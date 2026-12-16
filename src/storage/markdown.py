@@ -1,6 +1,5 @@
-import io
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from src.models import Repository
 
@@ -21,7 +20,7 @@ def _walk_leaves(leaves: dict, parent: str) -> list[tuple[str, list, str]]:
 class MarkdownRenderer:
     def render_report(self, date_str: str, summary: dict, sections: list[dict]) -> str:
         lines = [
-            f"# Awesome Repository Report",
+            "# Awesome Repository Report",
             f"## {date_str}",
             "",
             "### Summary",
@@ -112,7 +111,7 @@ class MarkdownRenderer:
         score_str = f"{repo.score['overall']:.0f}" if repo.score and repo.score.get("overall") else "N/A"
         health = repo.health.get("status", "UNKNOWN") if repo.health else "UNKNOWN"
         return (
-            f"- **{repo.full_name or repo.id}** "
+            f"- **{repo.repo_path}** "
             f"({repo.stars or 0:,} stars, {repo.forks or 0:,} forks) "
             f"- {health} - Score: {score_str}"
         )
@@ -133,7 +132,7 @@ class MarkdownRenderer:
         self,
         tree: dict[str, dict[str, list[dict]]],
         total: int,
-        generated_at: Optional[str] = None,
+        generated_at: str | None = None,
     ) -> str:
         lines = ["# Awesome Repository Sitemap", ""]
         if generated_at:
@@ -161,7 +160,7 @@ class MarkdownRenderer:
         self,
         tree: dict[str, dict[str, list[dict]]],
         total: int,
-        generated_at: Optional[str] = None,
+        generated_at: str | None = None,
     ) -> str:
         lines = [
             "# Awesome Collector",
@@ -192,8 +191,8 @@ class MarkdownRenderer:
     def render_agents_md(
         self,
         tree: dict[str, dict[str, list[dict]]],
-        stats: Optional[dict] = None,
-        total: Optional[int] = None,
+        stats: dict | None = None,
+        total: int | None = None,
     ) -> str:
         if total is None:
             total = len({
@@ -239,9 +238,10 @@ class MarkdownRenderer:
         for parent in sorted(tree):
             for leaf in sorted(tree[parent]):
                 for repo in tree[parent][leaf]:
-                    if repo.get("id") in seen:
+                    repo_id = repo.get("id")
+                    if not repo_id or repo_id in seen:
                         continue
-                    seen.add(repo.get("id"))
+                    seen.add(repo_id)
                     scored.append(repo)
         scored.sort(
             key=lambda r: (r.get("score", 0) or 0, r.get("stars", 0) or 0),
@@ -274,8 +274,8 @@ class MarkdownRenderer:
 
 
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def utc_today() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return datetime.now(UTC).strftime("%Y-%m-%d")

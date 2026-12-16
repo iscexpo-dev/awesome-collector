@@ -1,7 +1,6 @@
-from typing import Optional
 
 from src.models import Repository
-from src.normalize.urls import is_github_url, normalize_url, repository_id_from_url
+from src.normalize.urls import is_github_url
 
 
 def is_awesome_list_url(url: str) -> bool:
@@ -21,17 +20,17 @@ def is_awesome_list_url(url: str) -> bool:
     if len(parts) < 2:
         return False
 
-    owner, name = parts[0].lower(), parts[1].lower()
+    name = parts[1].lower()
     return (
-        name.startswith("awesome")
-        or name.startswith("awesome-list")
+        name.startswith(("awesome", "awesome-list"))
         or "-awesome" in name
         or "awesome" in name.split("-")
     )
 
 
-def _extract_path(url: str) -> Optional[str]:
+def _extract_path(url: str) -> str | None:
     from urllib.parse import urlparse
+
     from src.normalize.urls import _strip_git_suffix
     parsed = urlparse(url)
     if parsed.netloc in ("github.com", "www.github.com"):

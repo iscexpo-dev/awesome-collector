@@ -18,7 +18,7 @@ _GITHUB_URL_PATTERN = re.compile(
 def extract_categories_from_markdown(markdown: str) -> list[dict]:
     categories = []
     current_category = None
-    current_repos = []
+    current_repos: list[dict] = []
 
     lines = markdown.split("\n")
     i = 0

@@ -65,7 +65,7 @@ def _decode_content(payload: dict) -> str:
     if content:
         try:
             return base64.b64decode(content).decode("utf-8", errors="replace")
-        except Exception:
+        except (TypeError, ValueError):
             return ""
     return ""
 
@@ -134,13 +134,10 @@ class ContentExtractor:
 
         if cfg.include_docs or cfg.include_api_specs:
             for doc_path in DOC_DIR_CANDIDATES + ("",):
-                try:
-                    listing = self.client.get(
-                        f"/repos/{owner}/{name}/contents/{doc_path}".rstrip("/")
-                        if doc_path else f"/repos/{owner}/{name}/contents"
-                    )
-                except Exception:
-                    continue
+                listing = self._get_or_none(
+                    f"/repos/{owner}/{name}/contents/{doc_path}".rstrip("/")
+                    if doc_path else f"/repos/{owner}/{name}/contents"
+                )
                 if not isinstance(listing, list):
                     continue
                 files = 0
@@ -160,13 +157,10 @@ class ContentExtractor:
                         kind = "docs"
                     else:
                         continue
-                    try:
-                        payload = self.client.get(
-                            f"/repos/{owner}/{name}/contents/{item_path}"
-                        )
-                        text = _decode_content(payload)
-                    except Exception:
-                        continue
+                    payload = self._get_or_none(
+                        f"/repos/{owner}/{name}/contents/{item_path}"
+                    )
+                    text = _decode_content(payload if isinstance(payload, dict) else {})
                     if add_document(kind, item_path, item.get("html_url", ""), text):
                         files += 1
 
@@ -180,13 +174,19 @@ class ContentExtractor:
             "document_count": len(documents),
         }
 
+    def _get_or_none(self, path: str) -> dict | list | None:
+        try:
+            return self.client.get(path)
+        except (httpx.HTTPError, RuntimeError, ValueError):
+            return None
+
     @staticmethod
     def _fetch_text(url: str, max_bytes: int = 1_000_000) -> str:
         try:
             resp = httpx.get(url, timeout=30.0, follow_redirects=True)
             resp.raise_for_status()
             return resp.content[:max_bytes].decode("utf-8", errors="replace")
-        except Exception:
+        except httpx.HTTPError:
             return ""
 
     def run(self, rows: list[dict]) -> tuple[ExtractionReport, list[dict]]:
@@ -197,7 +197,7 @@ class ContentExtractor:
         for row in selected:
             try:
                 payload = self.extract(row)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - per-repo failures must not abort the run
                 report.failed += 1
                 report.failures.append({
                     "id": row.get("id"),

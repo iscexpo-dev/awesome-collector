@@ -1,5 +1,4 @@
 import re
-from typing import Optional
 from urllib.parse import urlparse
 
 from src.models import Repository
@@ -45,7 +44,7 @@ def normalize_github_url(url: str) -> str:
     return url
 
 
-def repository_id_from_url(url: str) -> Optional[str]:
+def repository_id_from_url(url: str) -> str | None:
     if not url:
         return None
     parsed = urlparse(url)

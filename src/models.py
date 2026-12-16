@@ -1,6 +1,5 @@
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 
 @dataclass
@@ -10,24 +9,24 @@ class Repository:
     name: str
     url: str
     platform: str = "github"
-    description: Optional[str] = None
-    stars: Optional[int] = None
-    forks: Optional[int] = None
-    issues: Optional[int] = None
-    language: Optional[str] = None
+    description: str | None = None
+    stars: int | None = None
+    forks: int | None = None
+    issues: int | None = None
+    language: str | None = None
     topics: list[str] = field(default_factory=list)
-    license: Optional[str] = None
+    license: str | None = None
     archived: bool = False
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
-    pushed_at: Optional[str] = None
-    collected_at: Optional[str] = None
+    created_at: str | None = None
+    updated_at: str | None = None
+    pushed_at: str | None = None
+    collected_at: str | None = None
 
-    awesome: Optional[dict[str, Any]] = None
+    awesome: dict[str, Any] | None = None
     sources: list[dict[str, str]] = field(default_factory=list)
-    activity: Optional[dict[str, Any]] = None
-    score: Optional[dict[str, float]] = None
-    health: Optional[dict[str, Any]] = None
+    activity: dict[str, Any] | None = None
+    score: dict[str, float] | None = None
+    health: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {

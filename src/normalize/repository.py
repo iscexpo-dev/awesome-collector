@@ -1,4 +1,3 @@
-from typing import Optional
 
 from src.models import Repository
 from src.normalize.urls import (
@@ -39,7 +38,7 @@ def create_repository_from_api(data: dict, collected_at: str) -> Repository:
     )
 
 
-def create_repository_from_url(url: str, collected_at: str) -> Optional[Repository]:
+def create_repository_from_url(url: str, collected_at: str) -> Repository | None:
     repo_id = repository_id_from_url(url)
     if not repo_id:
         return None

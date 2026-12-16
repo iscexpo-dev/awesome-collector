@@ -1,13 +1,15 @@
-import re
-from typing import Optional
+from typing import ClassVar
+
+import httpx
 
 from src.github.client import GitHubClient
-from src.models import Repository
-from src.normalize.urls import normalize_url, repository_id_from_url, repository_id
+from src.normalize.urls import repository_id
+
+_API_ERRORS = (httpx.HTTPError, RuntimeError, ValueError)
 
 
 class GithubSearcher:
-    SEARCH_LANGUAGES = ["Markdown"]
+    SEARCH_LANGUAGES: ClassVar[list[str]] = ["Markdown"]
 
     def __init__(self, client: GitHubClient):
         self.client = client
@@ -18,7 +20,7 @@ class GithubSearcher:
             data = self.client.search_repositories(query=f'"{query}" in:name', per_page=per_page)
             for item in data.get("items", []):
                 results.append({"source": "search_name", "query": f'"{query}" in:name', "repository": item})
-        except Exception as e:
+        except _API_ERRORS as e:
             print(f"Search error: {e}")
         return results
 
@@ -28,7 +30,7 @@ class GithubSearcher:
             data = self.client.search_repositories(query=f'"{query}" in:description', per_page=per_page)
             for item in data.get("items", []):
                 results.append({"source": "search_description", "query": f'"{query}" in:description', "repository": item})
-        except Exception as e:
+        except _API_ERRORS as e:
             print(f"Search error: {e}")
         return results
 
@@ -38,13 +40,13 @@ class GithubSearcher:
             data = self.client.search_repositories(query=f'"{query}" in:readme', per_page=per_page)
             for item in data.get("items", []):
                 results.append({"source": "search_readme", "query": f'"{query}" in:readme', "repository": item})
-        except Exception as e:
+        except _API_ERRORS as e:
             print(f"Search error: {e}")
         return results
 
     def search(
         self,
-        awesome_patterns: Optional[list[str]] = None,
+        awesome_patterns: list[str] | None = None,
         per_page: int = 100,
     ) -> list[dict]:
         patterns = awesome_patterns or ["awesome", "awesome-list", "awesome-*"]
@@ -59,7 +61,7 @@ class GithubSearcher:
                         "pattern": pattern,
                         "repository": item,
                     })
-            except Exception as e:
+            except _API_ERRORS as e:
                 print(f"Pattern search failed for {pattern}: {e}")
         return all_results
 
@@ -72,26 +74,26 @@ class GithubSearcher:
         try:
             topics = self.client.get_topics(owner, name)
             repo_data["topics"] = topics
-        except Exception:
+        except _API_ERRORS:
             repo_data.setdefault("topics", [])
 
         try:
             license_data = self.client.get_license(owner, name)
-            if license_data:
-                repo_data["license"] = license_data.get("key", license_data.get("spdx_id"))
-        except Exception:
-            pass
+        except _API_ERRORS:
+            license_data = None
+        if license_data:
+            repo_data["license"] = license_data.get("key", license_data.get("spdx_id"))
 
         try:
             contributors = self.client.get_contributors(owner, name, per_page=1)
             repo_data["contributors_count"] = len(contributors) if contributors else 0
-        except Exception:
+        except _API_ERRORS:
             repo_data["contributors_count"] = 0
 
         return repo_data
 
 
-def extract_repo_from_search_result(result: dict) -> Optional[dict]:
+def extract_repo_from_search_result(result: dict) -> dict | None:
     repo = result.get("repository", {})
     owner = repo.get("owner", {}).get("login", "")
     name = repo.get("name", "")

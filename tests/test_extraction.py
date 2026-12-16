@@ -151,7 +151,7 @@ class TestContentExtractor:
     def test_empty_extraction_counts_as_skipped(self):
         client = FakeGitHubClient(readme=None, listings={}, files={})
         extractor = ContentExtractor(client)
-        report, payloads = extractor.run([self._row()])
+        report, _payloads = extractor.run([self._row()])
         assert report.skipped == 1
         assert report.succeeded == 0
 

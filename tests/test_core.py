@@ -8,9 +8,9 @@ from src.normalize.urls import (
     is_github_url,
     normalize_github_url,
     normalize_url,
+    repository_from_row,
     repository_id,
     repository_id_from_url,
-    repository_from_row,
 )
 from src.parser.categories import categorize_by_keywords, categorize_by_language
 from src.parser.links import is_awesome_list_repo, is_awesome_list_url
